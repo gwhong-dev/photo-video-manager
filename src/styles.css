@@ -652,3 +652,4 @@ button.primary:disabled { background: var(--panel); color: var(--sub); border-co
 .memory-thumbs { display: flex; gap: 3px; height: 48px; }
 .memory-thumbs img { width: 48px; height: 48px; object-fit: cover; }
 .memories-hide { flex: none; background: none; color: var(--sub); }
+.memory:focus-visible { outline-offset: -2px; }

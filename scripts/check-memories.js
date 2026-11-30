@@ -79,6 +79,9 @@ const items = [
         const calls = [...new Set(band.match(/api\.\w+(?=\()/g) || [])].join(','); // 부르는 것만 (import 경로의 api.js 는 빼요)
         out.push(sub('74d 띠 CSS: 노랑 · 빨강 · 영어 대문자 없음, 화면 통로는 listFiles 만',
           rules.length > 0 && !/--warn|--pencil|#E3B341|#E0412F|uppercase/i.test(css) && calls === 'api.listFiles', `규칙 ${rules.length}개, ${calls}`));
+
+        // 목록이 옆으로 스크롤되는 칸이라 바깥 초점 테두리는 잘려요 → 덩어리는 안쪽에 그려야 해요
+        out.push(sub('74d 키보드 초점 테두리를 덩어리 안쪽에 그림 (잘리지 않게)', /\.memory:focus-visible\s*\{[^}]*outline-offset:\s*-\d/.test(css)));
       }
 
       // 74e 진짜 앱: 임시 폴더에 지난 해 오늘 사진을 만들고 띠 → 누르면 그 날짜로 이동 → 거르기 중 숨김 → 오늘은 그만 보기
@@ -120,9 +123,10 @@ const items = [
           JSON.stringify(q.labels) === JSON.stringify(want) && JSON.stringify(q.thumbs) === '[6,2]' && q.above === true, seen));
         out.push(sub('74e 덩어리를 누르면 갤러리가 그 날짜로 스크롤 (같은 것을 다시 눌러도)',
           q.jumped === true && q.jumpedAgain === true, seen));
+        out.push(sub('74e 다른 화면에 다녀와도 옛 날짜 이동을 되풀이하지 않음', q.noReplay === true, seen));
         out.push(sub('74e 영상 탭 · 검색 중에는 띠가 없고, 돌아오면 다시 보임', q.hiddenOnTab === true && q.backOnAll === true && q.hiddenOnSearch === true, seen));
         out.push(sub('74e "오늘은 그만 보기"를 누르면 사라지고 오늘 날짜만 기억, 화면 오류 없음',
-          q.dismissed === true && q.saved === M.todayString(now) && !(r.errors || []).some((e) => !/Failed to load resource/.test(e)),
+          q.dismissed === true && q.staysClosed === true && q.saved === M.todayString(now) && !(r.errors || []).some((e) => !/Failed to load resource/.test(e)),
           `${seen} / 오류 ${(r.errors || []).length}개`));
       }
       return out;
@@ -170,6 +174,17 @@ async function memoriesProbe() {
   await new Promise((res) => setTimeout(res, 400));
   items()[1].click();
   q.jumpedAgain = !!(await wait(atTop, 5000));
+  // 다른 화면(태그)에 다녀오면 격자를 새로 그려요 → 옛 이동을 되풀이하면 안 돼요
+  const menu = (name) => [...document.querySelectorAll('button')].find((b) => b.innerText.replace(/[\d,\s]+$/, '').trim() === name);
+  const away = async () => {
+    menu('태그').click();
+    const left = !!(await wait(() => !grid(), 5000));
+    menu('갤러리').click();
+    await wait(() => grid() && grid().querySelector('.day-row'), 15000);
+    await new Promise((res) => setTimeout(res, 800));
+    return left;
+  };
+  q.noReplay = (await away()) && !!grid() && grid().scrollTop === 0;
   const tab = (name) => [...document.querySelectorAll('.tabs [role="tab"]')].find((b) => b.innerText.trim().startsWith(name));
   tab('영상').click();
   q.hiddenOnTab = !!(await wait(() => !band(), 5000));
@@ -191,6 +206,7 @@ async function memoriesProbe() {
   close.click();
   q.dismissed = !!(await wait(() => !band(), 5000));
   q.saved = window.localStorage.getItem('pvm.memoriesHiddenOn');
+  q.staysClosed = (await away()) && !band();
   return q;
 }
 
