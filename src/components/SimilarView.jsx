@@ -16,7 +16,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorText } from '../api.js';
 import { formatCount, formatTakenAt } from '../format.mjs';
-import { aiConfirmLabel, aiConfirmLines, aiLine, discardAll, discardIds, discardLabel, groupAllLabel, groupDiscardIds, groupNote, groupReviewLabel, keepAll, keptAfterDiscard, markOf, pinMarks, previewLines, progressText, pruneOverrides, recommendText, resultText, reviewLabel, toggleMark, wholeIds, sizeText, videoDiscardIds, videoDiscardLabel, videoPreviewLines, videoProgressText, videoResultText, videoSummary } from '../similar-view.mjs';
+import { aiConfirmLabel, aiConfirmLines, aiLine, discardAll, qualityFlags, discardIds, discardLabel, groupAllLabel, groupDiscardIds, groupNote, groupReviewLabel, keepAll, keptAfterDiscard, markOf, pinMarks, previewLines, progressText, pruneOverrides, recommendText, resultText, reviewLabel, toggleMark, wholeIds, sizeText, videoDiscardIds, videoDiscardLabel, videoPreviewLines, videoProgressText, videoResultText, videoSummary } from '../similar-view.mjs';
 import { trashHint } from '../trash-view.mjs';
 import EmptyState from './EmptyState.jsx';
 import CompareView from './CompareView.jsx';
@@ -257,6 +257,17 @@ function SameVideoSection({ gen, onNotice, hold = false, holdRef = null }) {
   );
 }
 
+// 흐림 · 너무 어두움 · 너무 밝음 · 작은 사진 표시 (썸네일 왼쪽 위에 한 줄씩)
+function QualityFlags({ file }) {
+  const flags = qualityFlags(file);
+  if (!flags.length) return null;
+  return (
+    <span className="similar-flags">
+      {flags.map((t) => <span key={t} className="similar-blur">{t}</span>)}
+    </span>
+  );
+}
+
 // 사진 한 칸: 사진을 누르면 크게 보기, 아래 버튼으로 남김과 버림 바꾸기
 function SimilarCell({ file, mark, best, focused, onFocus, onToggle, onOpen, disabled }) {
   const [broken, setBroken] = useState(false);
@@ -269,7 +280,7 @@ function SimilarCell({ file, mark, best, focused, onFocus, onToggle, onOpen, dis
           ? <span className="no-preview">미리보기 없음</span>
           : <img src={`pvm://thumb/${file.id}`} alt="" loading="lazy" draggable="false" onError={() => setBroken(true)} />}
         {!keep && <span className="similar-x" aria-hidden="true" />}
-        {file.blurry && <span className="similar-blur">흐림</span>}
+        <QualityFlags file={file} />
         {best && <span className="similar-best">추천</span>}
       </button>
       <button type="button" className="similar-mark" aria-pressed={keep} aria-label={`${file.name} ${keep ? '남김, 누르면 버림으로' : '버림, 누르면 남김으로'}`} disabled={disabled} onClick={() => onToggle(file.id)}>
