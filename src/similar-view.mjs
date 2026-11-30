@@ -13,6 +13,18 @@
 //     단, 묶음의 모든 사진을 사용자가 직접 "버림"으로 고른 경우만 (처음 표시 · 다시 묶이며 생긴 "버림"만으로는 안 옮겨요)
 //     이런 묶음의 번호는 wholeIds 로 따로 보내고, main 은 이 번호로 "모두 버리기로 고른 묶음"인지 다시 확인해요
 
+// 사진 칸에 붙일 짧은 표시 (2026-11-30 Top 5 ③): 추천에서 뒤로 밀린 까닭을 사용자가 보고 정하게
+//   file: { blurry, exposure: 'dark'|'bright'|null, small } (gallery-main.js similar:list, lib/similar.js qualityOf)
+export function qualityFlags(file) {
+  const out = [];
+  if (!file) return out;
+  if (file.blurry) out.push('흐림');
+  if (file.exposure === 'dark') out.push('너무 어두움');
+  else if (file.exposure === 'bright') out.push('너무 밝음');
+  if (file.small) out.push('작은 사진');
+  return out;
+}
+
 // 처음 표시 (사용자가 아직 안 바꾼 사진)
 function firstMark(group, id) {
   if (id === group.keepId) return 'keep';
