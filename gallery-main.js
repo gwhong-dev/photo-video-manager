@@ -44,7 +44,7 @@ const { createJournal, recover } = require('./lib/manual-journal');
 const { buildSuggestions, pickSuggestions } = require('./lib/location-suggest');
 const { createSkips } = require('./lib/suggest-skips');
 const { createMapNet, roundCoord, roundCity } = require('./lib/map-net');
-const { buildGroups, createHasher, isBlurry } = require('./lib/similar');
+const { buildGroups, createHasher, isBlurry, qualityOf } = require('./lib/similar');
 const ai = require('./lib/similar-ai');
 const { checkDiscard, checkSelected, discardInfo, discardFiles } = require('./lib/similar-discard');
 const { createDriveKindOf, canUseRecycleBin } = require('./lib/platform');
@@ -1180,6 +1180,7 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   // 묶음 목록 → { progress: { total, done, hashing }, hiddenKept: 숨긴 묶음 수,
   //   groups: [{ ids, keepId, softIds, keptIds, timeOnly, takenAt, files: [{ id, name, width, height, size, takenAt, blurry }] }] }
   //   blurry: 흐림 점수가 BLUR_LIMIT 이상 (lib/similar.js). 점수가 아직 없으면 false
+  //   exposure: 'dark' | 'bright' | null (묶음 안에서 노출이 벗어남), small: 묶음에서 가장 큰 사진의 절반보다 작음 (lib/similar.js qualityOf)
   //   모든 사진을 "모두 남기기"로 기억한 묶음은 숨겨요. 일부만 기억한 묶음(새 사진이 들어옴)은 기억한 사진이 처음부터 남김(keptIds)
   ipcMain.handle('gallery:similar-list', () => {
     const root = editReady({ screenOk: true });
@@ -1196,12 +1197,14 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
         hiddenKept++;
         continue;
       }
+      const quality = qualityOf(g.ids.map((id) => byId.get(id)));
       groups.push({
         ...g,
         keptIds,
         files: g.ids.map((id) => {
           const r = byId.get(id);
-          return { id: r.id, name: r.name, width: r.width, height: r.height, size: r.size, takenAt: r.takenAt, blurry: isBlurry(r.blur) };
+          const q = quality.get(id);
+          return { id: r.id, name: r.name, width: r.width, height: r.height, size: r.size, takenAt: r.takenAt, blurry: isBlurry(r.blur), exposure: q.exposure, small: q.small };
         }),
       });
     }

@@ -13,7 +13,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatCount, formatTakenAt } from '../format.mjs';
-import { groupDiscardIds, groupReviewLabel, markOf, pinBest, setMark } from '../similar-view.mjs';
+import { groupDiscardIds, groupReviewLabel, markOf, pinBest, qualityFlags, setMark } from '../similar-view.mjs';
 import { FIT_VIEW, afterDecide, browseIds, compareKey, layoutOf, panBy, stepId, toggleActual, zoomAt } from '../compare-view.mjs';
 import LivePhoto from './LivePhoto.jsx';
 
@@ -124,7 +124,7 @@ function Pane({ file, view, onView, label, mark, onMark, pinned, openedAt = 0 })
         <span className="compare-label">{label}</span>
         <button type="button" className={`similar-mark${keep ? ' on' : ''}`} aria-pressed={keep} onClick={onMark}>{keep ? '남김' : '버림'}</button>
         <span className="similar-size">{file.width && file.height ? `${file.width}×${file.height}` : ''}</span>
-        {file.blurry && <span className="similar-size">흐림</span>}
+        {qualityFlags(file).map((t) => <span key={t} className="similar-size">{t}</span>)}
       </div>
     </div>
   );

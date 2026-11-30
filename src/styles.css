@@ -451,8 +451,9 @@ button.primary:disabled { background: var(--panel); color: var(--sub); border-co
 /* 추천 1장: 썸네일 오른쪽 위 작은 글자 (색연필 빨강 · 경고 노랑은 쓰지 않아요) */
 .similar-best { position: absolute; right: 6px; top: 6px; padding: 1px 6px; border-radius: 4px; background: var(--text); color: var(--bg, #3B3A37); font-size: 12px; font-weight: 600; pointer-events: none; }
 .similar-why { margin: -2px 0 8px; color: var(--sub); font-size: 13px; }
-/* 흐림: 경고 노랑 · 색연필 빨강은 쓰지 않아요 (CLAUDE.md 화면 디자인). 썸네일 왼쪽 위 작은 글자 */
-.similar-blur { position: absolute; left: 6px; top: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(51, 50, 47, 0.85); color: var(--text); font-size: 12px; pointer-events: none; }
+/* 흐림 · 너무 어두움 · 너무 밝음 · 작은 사진: 경고 노랑 · 색연필 빨강은 쓰지 않아요 (CLAUDE.md 화면 디자인). 썸네일 왼쪽 위에 한 줄씩 */
+.similar-flags { position: absolute; left: 6px; top: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
+.similar-blur { padding: 1px 6px; border-radius: 4px; background: rgba(51, 50, 47, 0.85); color: var(--text); font-size: 12px; }
 .similar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px 8px; }
 .similar-cell { position: relative; min-width: 0; }
 .similar-cell .cell { width: 100%; }

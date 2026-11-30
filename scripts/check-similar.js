@@ -454,6 +454,19 @@ const items = [
         out.push(sub('36n 흐림 점수가 없는 사진보다 정보가 다 있는 사진을 추천', info.keep.id === 2, JSON.stringify({ id: info.keep.id, reason: info.reason })));
         const allBlur = S.pickBest([q(1, { blur: 0.7 }), q(2, { blur: 0.6, size: 2000 })]);
         out.push(sub('36n 모두 흐리면 흐림으로 빼지 않고 다음 기준으로', allBlur.keep.id === 2 && !allBlur.reason.includes('빼고'), JSON.stringify({ id: allBlur.keep.id, reason: allBlur.reason })));
+        // 2026-11-30 Top 5 ③: 2장 묶음에서도 노출이 벗어난 쪽을 뒤로 (가운데 값으로는 둘을 못 가름)
+        const dark2 = S.pickBest([q(1, { light: 0.2, size: 9999 }), q(2, { light: 0.55 })]);
+        const bright2 = S.pickBest([q(1, { light: 0.95, size: 9999 }), q(2, { light: 0.5 })]);
+        out.push(sub('36n 2장 묶음: 너무 어두운 쪽 · 너무 밝은 쪽을 빼고 고름 (파일이 커도)',
+          dark2.keep.id === 2 && dark2.reason === '노출이 알맞은 사진' && bright2.keep.id === 2 && bright2.reason === '노출이 알맞은 사진',
+          JSON.stringify({ dark2: [dark2.keep.id, dark2.reason], bright2: [bright2.keep.id, bright2.reason] })));
+        const nearSize = S.pickBest([q(1, { width: 4032, height: 3024, blur: 0.45, size: 9999 }), q(2, { width: 4000, height: 3000, blur: 0.30 })]);
+        out.push(sub('36n 크기 차이가 10% 안이면 크기로 정하지 않고 더 선명한 쪽 ("가장 선명한 사진")',
+          nearSize.keep.id === 2 && nearSize.reason === '가장 선명한 사진', JSON.stringify({ id: nearSize.keep.id, reason: nearSize.reason })));
+        const qa = S.qualityOf([q(1, { light: 0.05, width: 1000, height: 1000 }), q(2, { light: 0.5, width: 4000, height: 3000 }), q(3, { light: 0.98, width: 4000, height: 3000 }), q(4, { light: null, width: 0, height: 0 })]);
+        const qv = [1, 2, 3, 4].map((id) => `${qa.get(id).exposure}/${qa.get(id).small}`).join();
+        out.push(sub('36n 사진 칸 표시: 너무 어두움 · 너무 밝음 · 가장 큰 사진의 절반보다 작으면 작은 사진, 값이 없으면 표시 없음',
+          qv === 'dark/true,null/false,bright/false,null/false', qv));
         // 6만 장 중 절반이 이어 찍기여도 빠르게
         const many = [];
         let t = Date.UTC(2020, 0, 1) / 1000;
@@ -577,6 +590,11 @@ const items = [
       const D = require('../lib/similar-discard');
       const base = path.join(env.tmp, 'similar-discard');
       fs.mkdirSync(base, { recursive: true });
+
+      // 37q 사진 칸 표시 글자 (2026-11-30 Top 5 ③)
+      out.push(sub('37q 흐림 · 너무 어두움 · 너무 밝음 · 작은 사진 표시 글자',
+        V.qualityFlags({ blurry: true, exposure: 'dark', small: true }).join() === '흐림,너무 어두움,작은 사진'
+          && V.qualityFlags({ exposure: 'bright' }).join() === '너무 밝음' && V.qualityFlags({}).length === 0 && V.qualityFlags(null).length === 0));
 
       // 37a 표시: 처음엔 keepId만 남김, 바꾸기, 마지막 남김도 버림으로 바꿀 수 있음(2026-11-24), 모두 남기기 · 모두 버리기, 버릴 번호, 사라진 사진의 기록 지우기
       {
