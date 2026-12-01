@@ -40,6 +40,7 @@ const items = [
       const T = require('../lib/clip-text');
       const A = require('../lib/similar-ai');
       const V = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'meaning-view.mjs')).href);
+      const S = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'selection.mjs')).href);
       const base = path.join(env.tmp, 'clip-text');
       fs.mkdirSync(base, { recursive: true });
 
@@ -168,19 +169,25 @@ const items = [
         let loads = 0;
         let runs = 0;
         let releases = 0;
+        let slowMs = 0; // 0 이 아니면 run 이 그만큼 걸려요 (쉬는 시간 닫기와 겹치는지 보려고)
+        let runningNow = 0;
+        let closedWhileRunning = 0;
         const seen = [];
         const loadSession = async () => {
           loads++;
           return {
             async run(ids) {
               runs++;
+              runningNow++;
+              if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
+              runningNow--;
               seen.push(ids);
               const H = 4;
               const data = new Float32Array(ids.length * H);
               ids.forEach((id, t) => { data[t * H + (id % H)] = 1; });
               return { data, dims: [1, ids.length, H] };
             },
-            async release() { releases++; },
+            async release() { releases++; if (runningNow) closedWhileRunning++; },
           };
         };
         try {
@@ -201,9 +208,20 @@ const items = [
           await idle.embed('개');
           await new Promise((r) => setTimeout(r, 120));
           out.push(sub('74e 정해진 시간 동안 안 쓰면 스스로 닫음 (메모리 돌려주기)', releases === 3, `닫힘 ${releases}번`));
+          // 닫히기 직전에 다시 찾아 실행이 쉬는 시간보다 길어도, 도는 중에는 닫지 않고 끝난 뒤부터 다시 셈
+          const busy = T.createTextEncoder({ base: b3, loadSession, idleMs: 40 });
+          await busy.embed('개');
+          await new Promise((r) => setTimeout(r, 25));
+          slowMs = 120;
+          const rSlow = await busy.embed('dog');
+          slowMs = 0;
+          const relAfterRun = releases;
+          await new Promise((r) => setTimeout(r, 120));
+          out.push(sub('74e 실행하는 동안에는 쉬는 시간 닫기가 세션을 닫지 않고, 끝난 뒤 쉬면 닫음',
+            !!rSlow.vec && closedWhileRunning === 0 && relAfterRun === 3 && releases === 4, JSON.stringify({ closedWhileRunning, relAfterRun, releases })));
           const noModel = T.createTextEncoder({ base: path.join(base, 'none'), loadSession });
           const e6 = await errOf(() => noModel.embed('개'));
-          out.push(sub('74e 모델 파일이 없으면 열지 않고 실패', !!e6 && loads === 3, `${e6} 열기 ${loads}번`));
+          out.push(sub('74e 모델 파일이 없으면 열지 않고 실패', !!e6 && loads === 4, `${e6} 열기 ${loads}번`));
         } finally {
           T.TEXT_MODEL.files.forEach((f, i) => { f.bytes = saved[i]; });
         }
@@ -271,6 +289,14 @@ const items = [
             && V.meaningEmptyText(both, { ready: true, hits: 0, unknown: [], error: '' }).includes('다른 낱말')));
       }
 
+      // 74g 선택 범위: 같은 검색어라도 뜻으로 찾기를 켜고 끄면 다른 사진들이라 선택을 비워요
+      {
+        const F = { tab: 'all', query: 'IMG', sort: 'new' };
+        out.push(sub('74g 뜻으로 찾기를 켜고 끄면 선택 범위가 달라짐 (켜기 전 전체 선택이 남지 않게), 같은 상태면 같음',
+          S.filterScope(F) !== S.filterScope({ ...F, meaning: true }) && S.filterScope({ ...F, meaning: true }) === S.filterScope({ ...F, meaning: true, sort: 'old' })
+            && S.filterScope(F) === S.filterScope({ ...F, meaning: false }) && !S.viewMatches({ filter: F }, { ...F, meaning: true })));
+      }
+
       // 74h main 연결: 목록 3곳 모두 뜻으로 찾기를 거치고, 화면이 보낸 ids 는 받지 않음, 화면 연결 2개
       {
         const gm = fs.readFileSync(path.join(__dirname, '..', 'gallery-main.js'), 'utf8');
@@ -279,6 +305,11 @@ const items = [
         out.push(sub('74h 목록 · 날짜별 파일 · 전체 선택이 모두 withMeaning 을 거침, cleanFilter 는 meaning 만 받고 ids 는 받지 않음, preload 에 받기 · 상태 2개',
           (gm.match(/await withMeaning\(root, cleanFilter\(filter\)\)/g) || []).length === 3 && clean.includes('meaning: x.meaning === true') && !/\bids\s*:/.test(clean)
             && pre.includes("'gallery:ai-search-download'") && pre.includes("'gallery:meaning-state'")));
+        const mr = gm.slice(gm.indexOf('function meaningResult('), gm.indexOf('async function withMeaning('));
+        const se = gm.indexOf('function startEmbedding(');
+        const fin = gm.slice(gm.indexOf('.finally(() => {', se), gm.indexOf('.finally(() => {', se) + 300);
+        out.push(sub('74h 뜻으로 찾기 결과는 분석이 도는 동안 같게 (캐시 열쇠에 분석된 장수가 없음), 분석 회차가 끝나면 비움',
+          mr.length > 0 && mr.includes('const key = `${root}\\n${q}`;') && !mr.includes('embedProgress') && fin.includes('meaningCache.clear()'), JSON.stringify({ mr: mr.length, fin: fin.length })));
       }
 
       // 74i (선택) 진짜 글 모델로: "강아지" 는 "a dog" 와 "자동차" 보다 더 가까워요

@@ -1137,6 +1137,7 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       })
       .finally(() => {
         embedding = false;
+        meaningCache.clear(); // 분석된 사진이 늘었으니 뜻으로 찾기 결과를 다시 계산해요 (화면은 분석이 끝나면 목록을 다시 받아요)
         const again = embedAgain;
         embedAgain = null;
         if (closed) return;
@@ -1235,13 +1236,14 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   });
 
   // 검색어 → { ready: 모델이 다 있음, ids: 비슷한 사진 번호(점수 순), unknown: 모르는 낱말, error }
-  //   같은 폴더 · 검색어 · 분석된 장수면 다시 계산하지 않아요 (목록 · 날짜별 파일 · 전체 선택이 같은 결과를 씀)
+  //   같은 폴더 · 검색어면 다시 계산하지 않아요 (목록 · 날짜별 파일 · 전체 선택이 같은 결과를 씀)
+  //   분석 회차가 끝날 때 · 모델을 받은 뒤에만 비워요 (분석 중에 매번 다시 계산하면 화면에 없던 사진이 전체 선택에 섞여요)
   const meaningCache = new Map();
   function meaningResult(root, query) {
     const q = String(query || '').trim().replace(/\s+/g, ' ');
     if (!q || !db || !root || !ai.modelReady(base) || !clipText.textModelReady(base)) return Promise.resolve({ ready: false, ids: [], unknown: [], error: '' });
     if (!hashing) startEmbedding(root, 'full'); // 분석이 덜 됐으면 이어서 (지문을 만드는 중이면 그 뒤에)
-    const key = `${root}\n${q}\n${db.embedProgress(root, ai.MODEL.id).done}`;
+    const key = `${root}\n${q}`;
     let hit = meaningCache.get(key);
     if (hit) return hit;
     hit = (async () => {
