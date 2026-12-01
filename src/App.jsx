@@ -43,6 +43,8 @@ import FillDialog from './components/FillDialog.jsx';
 import TrashDialog from './components/TrashDialog.jsx';
 import TagWriteBanner from './components/TagWriteBanner.jsx';
 import TagWriteDialog from './components/TagWriteDialog.jsx';
+import MeaningBar, { useMeaning } from './components/MeaningBar.jsx';
+import { meaningEmptyText } from './meaning-view.mjs';
 import { deleteKeyOpens } from './trash-view.mjs';
 import { isPlainGallery } from './memories.mjs';
 import { formatCount, needsManyCheck, undoneText } from './format.mjs';
@@ -50,7 +52,7 @@ import { alreadyText, noKeyText, quickTags, tagKeyAction, tagOfKey } from './tag
 import { EMPTY_SELECTION, filterScope, needsWholeList, nextSelection, selectionForMenu, selectionOf, viewMatches } from './selection.mjs';
 import { pickTable, remainingAfter, selectionPick } from './pick-view.mjs';
 
-const START_FILTER = { tab: 'all', sort: 'newest', query: '', tag: null, area: null }; // area: 지도에서 고른 곳 { rects, year }
+const START_FILTER = { tab: 'all', sort: 'newest', query: '', tag: null, area: null, meaning: false }; // area: 지도에서 고른 곳 { rects, year }, meaning: 뜻으로 찾기(⑤)
 const SEARCH_DELAY_MS = 200; // 입력을 멈추고 이 시간이 지나면 검색
 const REFRESH_GAP_MS = 500; // 목록 갱신 알림은 이 간격에 한 번만 받아들여요
 const MISSING_FILTER = { ...START_FILTER, info: 'noLocation' }; // 정보 없는 사진 화면을 처음 열 때
@@ -239,6 +241,10 @@ export default function App() {
     );
   }, [hasList, filterKey, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------- 뜻으로 찾기 (⑤): 갤러리 · 정보 없는 사진 화면에서 켰을 때만 상태를 받아요 ----------
+  const meaningOn = hasList && filter.meaning && (screen === 'gallery' || screen === 'missing') && !suggestOpen;
+  const meaning = useMeaning(meaningOn, filter.query, gen, useCallback(() => setGen((g) => g + 1), []));
+
   // ---------- 버튼들 ----------
   const openImport = async () => {
     setNotice('');
@@ -278,7 +284,7 @@ export default function App() {
     setSuggestOpen(false);
     setSimilarFocus(null);
     setScreen(next);
-    setFilter({ ...(next === 'missing' ? MISSING_FILTER : START_FILTER), sort: filter.sort, query: filter.query });
+    setFilter({ ...(next === 'missing' ? MISSING_FILTER : START_FILTER), sort: filter.sort, query: filter.query, meaning: filter.meaning });
   };
 
   // 태그 화면에서 태그를 누르면: 갤러리 화면으로 가서 그 태그만 (검색어는 지워서 그 태그의 사진이 다 보이게)
@@ -726,6 +732,12 @@ export default function App() {
   } else if (view && view.days.length === 0 && view.filter.info && !view.filter.query && !view.filter.tag && EMPTY_INFO_TEXT[view.filter.info]) {
     const [title, text] = EMPTY_INFO_TEXT[view.filter.info];
     center = <EmptyState title={title}>{text}</EmptyState>;
+  } else if (view && view.days.length === 0 && view.filter.meaning && view.filter.query.trim()) {
+    center = (
+      <EmptyState title="뜻으로 찾은 사진이 없어요" action={<button type="button" onClick={clearSearch}>검색어 지우기</button>}>
+        {meaningEmptyText(meaning.ai, meaning.m)}
+      </EmptyState>
+    );
   } else if (view && view.days.length === 0) {
     const searching = !!view.filter.query;
     center = (
@@ -802,6 +814,8 @@ export default function App() {
             onSort={(sort) => setField({ sort })}
             onSelectAll={selectAll}
             selectingAll={selectingAll || !viewCurrent}
+            meaning={filter.meaning}
+            onMeaning={(on) => setField({ meaning: on })}
           />
         )}
         {showTools && screen === 'gallery' && filter.area && (
@@ -811,6 +825,7 @@ export default function App() {
             <button type="button" onClick={clearFilters}>전체 사진 보기</button>
           </div>
         )}
+        {meaningOn && <MeaningBar ai={meaning.ai} m={meaning.m} setAi={meaning.setAi} onNotice={setNotice} />}
         {showTopUndo && <UndoBar batch={lastBatch} variant="top" busy={undoing} disabled={syncing} onUndo={() => undo(lastBatch.id)} />}
         <ScanBanner
           state={state}

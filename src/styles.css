@@ -448,6 +448,8 @@ button.primary:disabled { background: var(--panel); color: var(--sub); border-co
 .similar-head-actions { margin-left: auto; display: flex; align-items: baseline; gap: 8px; }
 .similar-group-go { font-size: 13px; padding: 4px 12px; }
 .similar-ai { margin-bottom: 8px; } /* AI 안내 줄: 화면 맨 위 (갤러리 안내 줄과 같은 모양) */
+.meaning-bar { margin-bottom: 8px; } /* 뜻으로 찾기 안내 줄 (⑤): AI 안내 줄과 같은 모양 */
+.meaning-toggle { margin-left: -4px; } /* 검색창 바로 옆 켜기 단추 (탭 모양, 켜면 밑줄) */
 /* 추천 1장: 썸네일 오른쪽 위 작은 글자 (색연필 빨강 · 경고 노랑은 쓰지 않아요) */
 .similar-best { position: absolute; right: 6px; top: 6px; padding: 1px 6px; border-radius: 4px; background: var(--text); color: var(--bg, #3B3A37); font-size: 12px; font-weight: 600; pointer-events: none; }
 .similar-why { margin: -2px 0 8px; color: var(--sub); font-size: 13px; }

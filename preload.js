@@ -121,6 +121,8 @@ contextBridge.exposeInMainWorld('api', {
     // PC 안 AI 비교: 상태 보기, 모델 받기 (화면 확인 창에서 누른 뒤에만), 진행 알림
     aiState: () => ipcRenderer.invoke('gallery:ai-state'),
     aiDownload: () => ipcRenderer.invoke('gallery:ai-download'),
+    aiSearchDownload: () => ipcRenderer.invoke('gallery:ai-search-download'),
+    meaningState: (q) => ipcRenderer.invoke('gallery:meaning-state', q),
     onAiProgress: (cb) => subscribe('gallery:ai-progress', cb),
     fillPreview: () => ipcRenderer.invoke('gallery:fill-preview'), // 날짜없음 채우기: 후보 미리보기 (아무것도 옮기지 않음)
     fillRun: (token) => ipcRenderer.invoke('gallery:fill-run', token),

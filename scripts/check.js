@@ -1936,6 +1936,8 @@ const ITEMS = [
   ...require('./check-video-player').items,
   // 74번은 갤러리 위 "몇 년 전 오늘" 띠 점검 (scripts/check-memories.js)
   ...require('./check-memories').items,
+  // 75번은 뜻으로 찾기 점검 — 다국어 CLIP 글 모델 · 받기 · 사진 번호 거르기 (scripts/check-meaning.js)
+  ...require('./check-meaning').items,
 ];
 
 // ---------- 수동 샘플 처리 결과 표 (참고용) ----------
