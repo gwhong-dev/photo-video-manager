@@ -10,6 +10,8 @@
 // ⚠️ 인터넷에 나가는 예외는 지도 하나예요: 지도 그림(pvm://tile)과 장소 검색(gallery:search-place)을 lib/map-net.js 가 대신 받아 와요.
 //    나가는 것은 지도 번호, 검색어, 앱 이름표뿐이에요 (사진, 파일 이름, 경로, 좌표 목록은 안 나가요). 창을 열거나 목록을 읽을 때는 나가지 않아요
 //    장소 이름(gallery:place-name)은 사용자가 "장소 이름 보기"를 누른 사진 한 장의 좌표만, 소수점 3자리로 줄여 보내요. 받은 이름은 DB에 두고 다시 보내지 않아요
+//    AI 모델 파일(이미지 · 글, gallery:ai-download · gallery:ai-search-download)은 사용자가 확인 창에서 누를 때만 정해진 주소에서 받아요.
+//    나가는 것은 파일 요청뿐이에요 (사진 · 검색어 · 파일 이름 · 경로는 안 나가요). 뜻으로 찾기의 검색어는 PC 안에서만 써요
 //    지도 출처 링크는 gallery:open-map-credit 이 고정 주소 하나만 기본 브라우저로 열어요
 //    (docs/superpowers/specs/2026-11-02-map-pick-design.md 4, 5절)
 //
@@ -46,6 +48,7 @@ const { createSkips } = require('./lib/suggest-skips');
 const { createMapNet, roundCoord, roundCity } = require('./lib/map-net');
 const { buildGroups, createHasher, isBlurry, qualityOf } = require('./lib/similar');
 const ai = require('./lib/similar-ai');
+const clipText = require('./lib/clip-text');
 const { checkDiscard, checkSelected, discardInfo, discardFiles } = require('./lib/similar-discard');
 const { createDriveKindOf, canUseRecycleBin } = require('./lib/platform');
 const { createPreviewDrive } = require('./lib/preview-drive');
@@ -93,6 +96,7 @@ function cleanFilter(f) {
     tag: typeof x.tag === 'string' && x.tag ? x.tag.slice(0, 200) : null,
     info: INFOS.includes(x.info) ? x.info : null,
     area: cleanArea(x.area),
+    meaning: x.meaning === true, // 뜻으로 찾기 (⑤). 사진 번호(ids)는 화면에서 받지 않고 main 이 채워요
   };
 }
 
@@ -368,15 +372,15 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     return out;
   });
 
-  ipcMain.handle('gallery:list-days', (e, filter) => {
+  ipcMain.handle('gallery:list-days', async (e, filter) => {
     const root = rootNow();
-    return db && root ? db.listDays(root, cleanFilter(filter)) : [];
+    return db && root ? db.listDays(root, await withMeaning(root, cleanFilter(filter))) : [];
   });
 
-  ipcMain.handle('gallery:list-files', (e, day, filter) => {
+  ipcMain.handle('gallery:list-files', async (e, day, filter) => {
     if (day !== null && !(typeof day === 'string' && DAY_RE.test(day))) throw new Error('날짜 모양이 올바르지 않아요');
     const root = rootNow();
-    return db && root ? db.listFiles(root, day, cleanFilter(filter)) : [];
+    return db && root ? db.listFiles(root, day, await withMeaning(root, cleanFilter(filter))) : [];
   });
 
   // ---------- 정리 화면 (읽기만) ----------
@@ -424,9 +428,9 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   });
 
   // 조건에 맞는 파일 id 전체 ("목록 전체 선택"용). 순서는 화면 목록과 같아요
-  ipcMain.handle('gallery:list-ids', (e, filter) => {
+  ipcMain.handle('gallery:list-ids', async (e, filter) => {
     const root = rootNow();
-    return db && root ? db.listIds(root, cleanFilter(filter)) : [];
+    return db && root ? db.listIds(root, await withMeaning(root, cleanFilter(filter))) : [];
   });
 
   // 패널에 보일 정보. 파일 경로(path, root)는 화면에 주지 않아요 (화면은 경로를 몰라도 돼요)
@@ -1084,10 +1088,18 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   let modelChecked = false; // 이번 실행에서 모델 파일 SHA-256 을 확인했는지
   let downloadAbort = null; // 받는 중이면 끌 때 멈춰요
   const aiInfo = { downloading: false, got: 0, error: '' }; // 받기 상태 (화면 표시용)
+  const textInfo = { downloading: false, got: 0, error: '' }; // 뜻으로 찾기 글 모델 받기 상태 (⑤)
+  let textAbort = null;
+  let textChecked = false; // 이번 실행에서 글 모델 파일 SHA-256 을 확인했는지
+  const textEncoder = clipText.createTextEncoder({ base }); // 처음 찾을 때만 모델을 열고, 5분 안 쓰면 닫아요
+  const textState = () => ({
+    model: clipText.textModelReady(base) ? 'ready' : textInfo.downloading ? 'downloading' : 'none',
+    bytes: clipText.TEXT_MODEL.bytes, got: textInfo.got, error: textInfo.error,
+  });
   const aiProgress = (root) => {
     const ready = ai.modelReady(base);
     const p = ready && root ? db.embedProgress(root, ai.MODEL.id) : { total: 0, done: 0 };
-    return { model: ready ? 'ready' : aiInfo.downloading ? 'downloading' : 'none', bytes: ai.MODEL.bytes, got: aiInfo.got, error: aiInfo.error, ...p, embedding, waiting: embedding && busy() };
+    return { model: ready ? 'ready' : aiInfo.downloading ? 'downloading' : 'none', bytes: ai.MODEL.bytes, got: aiInfo.got, error: aiInfo.error, ...p, embedding, waiting: embedding && busy(), text: textState() };
   };
   const sendAi = (root) => {
     try { send('gallery:ai-progress', aiProgress(root)); } catch (e) { /* 끄는 중 */ }
@@ -1133,12 +1145,11 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       });
   }
 
-  // AI 상태 → { model: 'none'|'downloading'|'ready', bytes, got, error, total, done, embedding, waiting }
+  // AI 상태 → { model: 'none'|'downloading'|'ready', bytes, got, error, total, done, embedding, waiting, text: { model, bytes, got, error } }
   ipcMain.handle('gallery:ai-state', () => aiProgress(rootNow()));
 
   // AI 모델 받기 (화면 확인 창에서 누른 뒤에만). 정해진 주소 하나 · SHA-256 확인 (lib/similar-ai.js)
-  ipcMain.handle('gallery:ai-download', async () => {
-    if (ai.modelReady(base)) return aiProgress(rootNow());
+  async function downloadImageModel() {
     if (aiInfo.downloading) throw new Error('이미 받는 중이에요');
     aiInfo.downloading = true;
     aiInfo.got = 0;
@@ -1169,9 +1180,105 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       downloadAbort = null;
       if (!closed) sendAi(rootNow());
     }
+  }
+
+  ipcMain.handle('gallery:ai-download', async () => {
+    if (ai.modelReady(base)) return aiProgress(rootNow());
+    await downloadImageModel();
     const root = rootNow();
     if (root) startEmbedding(root, 'full');
     return aiProgress(root);
+  });
+
+  // ---------- 뜻으로 찾기 (⑤, lib/clip-text.js) ----------
+  //   글 모델(파일 3개)은 사용자가 확인 창에서 누를 때만 받아요. 사진 특징값은 "비슷한 사진"이 만든 것을 그대로 써요
+  //   검색어는 PC 안에서 특징값으로 바꾸고, 특징값이 있는 사진과만 비교해요 (아직 분석 안 된 사진은 빠져요)
+  async function downloadTextModel() {
+    if (textInfo.downloading) throw new Error('이미 받는 중이에요');
+    textInfo.downloading = true;
+    textInfo.got = 0;
+    textInfo.error = '';
+    textAbort = new AbortController();
+    sendAi(rootNow());
+    const log = (() => {
+      try { return logger.newLog('ai-model', `글 모델 받기 ${now()}`); } catch (e) { return null; }
+    })();
+    try {
+      if (log) log.write(`받는 곳: ${clipText.TEXT_MODEL.files.map((f) => f.url).join(' , ')} (${clipText.TEXT_MODEL.bytes} 바이트, ${clipText.TEXT_MODEL.label})`);
+      await clipText.downloadTextModel({
+        fetchImpl: (...a) => mapFetch(...a),
+        base,
+        onProgress: (got) => { textInfo.got = got; sendAi(rootNow()); },
+        signal: textAbort.signal,
+      });
+      if (log) log.write('받기 끝, SHA-256 맞음');
+      textChecked = true; // 방금 받으면서 확인했어요
+    } catch (e) {
+      textInfo.error = e.message;
+      if (log) log.write(`받기 실패: ${e.message}`);
+      throw e;
+    } finally {
+      textInfo.downloading = false;
+      textAbort = null;
+      if (!closed) sendAi(rootNow());
+    }
+  }
+
+  // 뜻으로 찾기에 필요한 모델(이미지 + 글) 중 없는 것만 받기 (화면 확인 창에서 누른 뒤에만)
+  ipcMain.handle('gallery:ai-search-download', async () => {
+    if (!ai.modelReady(base)) await downloadImageModel();
+    if (!clipText.textModelReady(base)) await downloadTextModel();
+    meaningCache.clear();
+    const root = rootNow();
+    if (root) startEmbedding(root, 'full');
+    return aiProgress(root);
+  });
+
+  // 검색어 → { ready: 모델이 다 있음, ids: 비슷한 사진 번호(점수 순), unknown: 모르는 낱말, error }
+  //   같은 폴더 · 검색어 · 분석된 장수면 다시 계산하지 않아요 (목록 · 날짜별 파일 · 전체 선택이 같은 결과를 씀)
+  const meaningCache = new Map();
+  function meaningResult(root, query) {
+    const q = String(query || '').trim().replace(/\s+/g, ' ');
+    if (!q || !db || !root || !ai.modelReady(base) || !clipText.textModelReady(base)) return Promise.resolve({ ready: false, ids: [], unknown: [], error: '' });
+    if (!hashing) startEmbedding(root, 'full'); // 분석이 덜 됐으면 이어서 (지문을 만드는 중이면 그 뒤에)
+    const key = `${root}\n${q}\n${db.embedProgress(root, ai.MODEL.id).done}`;
+    let hit = meaningCache.get(key);
+    if (hit) return hit;
+    hit = (async () => {
+      try {
+        if (!textChecked) {
+          const ok = await clipText.verifyTextModel(base);
+          textChecked = true;
+          if (!ok) {
+            textInfo.error = '글 모델 파일이 원래 것과 달라서 쓰지 않았어요. 다시 받아 주세요.';
+            meaningCache.clear();
+            return { ready: false, ids: [], unknown: [], error: textInfo.error };
+          }
+        }
+        const { vec, unknown } = await textEncoder.embed(q);
+        const ids = vec ? clipText.rankByText(vec, db.embedRows(root, ai.MODEL.id)) : [];
+        return { ready: true, ids, unknown, error: '' };
+      } catch (e) {
+        meaningCache.delete(key); // 실패는 기억하지 않아요 (다시 찾으면 다시 해 봐요)
+        errorLog('뜻으로 찾기', e);
+        return { ready: true, ids: [], unknown: [], error: '뜻으로 찾지 못했어요. 프로그램을 다시 켜 주세요 (자세한 내용은 오류 로그).' };
+      }
+    })();
+    if (meaningCache.size >= 8) meaningCache.delete(meaningCache.keys().next().value);
+    meaningCache.set(key, hit);
+    return hit;
+  }
+  // 목록 조건에 뜻으로 찾기 결과를 넣어요: 검색어 대신 고른 사진 번호만
+  async function withMeaning(root, f) {
+    if (!f.meaning || !f.query.trim()) return { ...f, meaning: false };
+    const r = await meaningResult(root, f.query);
+    return { ...f, query: '', ids: r.ids };
+  }
+
+  // 뜻으로 찾기 상태 → { ready, hits, unknown, error } (모델 받기 · 분석 진행은 gallery:ai-state)
+  ipcMain.handle('gallery:meaning-state', async (e, query) => {
+    const r = await meaningResult(rootNow(), typeof query === 'string' ? query.slice(0, 200) : '');
+    return { ready: r.ready, hits: r.ids.length, unknown: r.unknown, error: r.error };
   });
 
   // "이 묶음은 모두 남기기"를 누른 사진 (다음 실행에도 기억해요, 2026-11-04 사용자 결정). DB를 새로 만들어도 남게 경로로 적어요
@@ -1940,6 +2047,8 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
         if (hasher) hasher.stop().catch(() => {});
         if (embedder) embedder.stop().catch(() => {});
         if (downloadAbort) downloadAbort.abort(); // 받는 중이면 멈춰요 (임시 파일은 다음 받기 때 치워요)
+        if (textAbort) textAbort.abort();
+        textEncoder.release().catch(() => {});
 
 
         if (thumbs) thumbs.stop().catch(() => {});
