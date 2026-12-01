@@ -299,7 +299,8 @@ const items = [
 
       // 74h main 연결: 목록 3곳 모두 뜻으로 찾기를 거치고, 화면이 보낸 ids 는 받지 않음, 화면 연결 2개
       {
-        const gm = fs.readFileSync(path.join(__dirname, '..', 'gallery-main.js'), 'utf8');
+        // CI(GitHub Windows PC)는 파일을 CRLF 로 받아요. 줄바꿈을 LF 로 맞춘 뒤 찾아요
+        const gm = fs.readFileSync(path.join(__dirname, '..', 'gallery-main.js'), 'utf8').replace(/\r\n/g, '\n');
         const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
         const clean = (gm.match(/function cleanFilter[\s\S]*?\n}\n/) || [''])[0];
         out.push(sub('74h 목록 · 날짜별 파일 · 전체 선택이 모두 withMeaning 을 거침, cleanFilter 는 meaning 만 받고 ids 는 받지 않음, preload 에 받기 · 상태 2개',
