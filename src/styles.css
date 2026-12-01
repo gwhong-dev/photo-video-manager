@@ -644,3 +644,15 @@ button.primary:disabled { background: var(--panel); color: var(--sub); border-co
 .tag-write-warn { color: var(--text); font-weight: 600; }
 .tag-write-failed { max-height: 36vh; }
 .tag-write-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); align-items: center; }
+
+/* 갤러리 위 "몇 년 전 오늘" 띠: 해마다 한 덩어리, 덩어리 사이는 세로선 (카드처럼 두르지 않아요). 넘치면 옆으로 스크롤 */
+.memories { flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.memories-list { flex: 1; min-width: 0; display: flex; overflow-x: auto; }
+.memory { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 2px 16px; background: none; border: 0; border-radius: 0; border-left: 1px solid var(--line); color: var(--text); text-align: left; }
+.memory:first-child { border-left: 0; padding-left: 0; }
+.memory:hover .memory-label { text-decoration: underline; }
+.memory-label { font-size: 13px; white-space: nowrap; }
+.memory-thumbs { display: flex; gap: 3px; height: 48px; }
+.memory-thumbs img { width: 48px; height: 48px; object-fit: cover; }
+.memories-hide { flex: none; background: none; color: var(--sub); }
+.memory:focus-visible { outline-offset: -2px; }

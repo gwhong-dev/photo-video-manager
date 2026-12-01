@@ -13,6 +13,7 @@
 //   지도에서 마지막으로 고른 곳(lastPin)은 다음에 지도 창을 열 때의 처음 위치예요. 프로그램을 끄면 사라져요
 //   태그 (단계 5): 우클릭 메뉴나 오른쪽 패널 -> 태그 창(TagDialog) -> 붙이기·떼기 -> 같은 되돌리기 줄
 //   태그 화면(TagsView)에서 태그를 누르면 갤러리 화면으로 가서 그 태그의 사진만 보여요
+//   거르지 않은 갤러리 위에는 "몇 년 전 오늘" 띠(MemoriesBand)를 보여 주고, 누르면 격자가 그 날짜로 가요 (jump)
 //   가져오기 전 거르기 (2026-11-18, state.screening): 가져올 폴더를 비슷한 사진 화면으로 열어요. 쓸 수 있는 건 비슷한 사진 · 갤러리 격자 ·
 //   휴지통으로 옮기기뿐이에요 (날짜 · 위치 · 태그 · 지도 · 정리는 main 도 막아요). 맨 위 띠의 "거르기 끝내고 가져오기로"로 가져오기 화면으로
 
@@ -32,6 +33,7 @@ import TagManageDialog from './components/TagManageDialog.jsx';
 import TagsView from './components/TagsView.jsx';
 import MapView from './components/MapView.jsx';
 import MapPanel from './components/MapPanel.jsx';
+import MemoriesBand from './components/MemoriesBand.jsx';
 import CleanView from './components/CleanView.jsx';
 import CleanPanel from './components/CleanPanel.jsx';
 import Toolbar from './components/Toolbar.jsx';
@@ -44,6 +46,7 @@ import TagWriteDialog from './components/TagWriteDialog.jsx';
 import MeaningBar, { useMeaning } from './components/MeaningBar.jsx';
 import { meaningEmptyText } from './meaning-view.mjs';
 import { deleteKeyOpens } from './trash-view.mjs';
+import { isPlainGallery } from './memories.mjs';
 import { formatCount, needsManyCheck, undoneText } from './format.mjs';
 import { alreadyText, noKeyText, quickTags, tagKeyAction, tagOfKey } from './tag-keys.mjs';
 import { EMPTY_SELECTION, filterScope, needsWholeList, nextSelection, selectionForMenu, selectionOf, viewMatches } from './selection.mjs';
@@ -86,6 +89,7 @@ export default function App() {
   const [searchText, setSearchText] = useState('');
   const [view, setView] = useState(null); // { key, filter, days, gen } 지금 보이는 날짜 목록
   const [daysError, setDaysError] = useState('');
+  const [jump, setJump] = useState(null); // 격자가 보여 줄 날짜 { day, seq }. seq 가 오를 때마다 한 번 스크롤해요
   const [gen, setGen] = useState(0); // 목록이 갱신될 때마다 올라가요
   const [screen, setScreen] = useState('gallery'); // 'gallery' | 'missing' | 'similar' | 'tags' | 'map' | 'clean' (같은 창 안의 화면 전환)
   const [cleanPick, setCleanPick] = useState(null); // 정리 화면에서 고른 기록
@@ -747,13 +751,15 @@ export default function App() {
       </EmptyState>
     );
   } else if (view) {
-    center = <DayGrid view={view} selection={selection} onCellClick={onCellClick} onCellMenu={onCellMenu} onSelectDay={selectDay}
+    center = <DayGrid view={view} jump={jump} selection={selection} onCellClick={onCellClick} onCellMenu={onCellMenu} onSelectDay={selectDay}
       onTrashDay={trashScreen && !suggestOpen ? trashDay : undefined} />;
   } else {
     center = null; // 날짜 목록을 받는 중
   }
 
   const showTools = !!(state && state.root && !state.dbError && state.total > 0);
+  // 몇 년 전 오늘 띠: 거르지 않은 갤러리에서만 (화면에 있는 목록도 거르지 않은 것이어야 전체 사진 기준이에요)
+  const showMemories = showTools && screen === 'gallery' && !screening && !!view && isPlainGallery(view.filter, '') && isPlainGallery(filter, searchText);
   // 되돌리기 줄: "내가 넣은 정보" 탭에서는 위쪽에 늘, 그 밖에서는 넣은 직후에만 (같은 줄이 두 번 보이지 않게)
   const lastBatch = (state && state.lastBatch) || null;
   const manualTab = screen === 'missing' && filter.info === 'manual' && !suggestOpen;
@@ -836,6 +842,7 @@ export default function App() {
           <TagWriteBanner info={tagInfo} disabled={syncing} onOpen={() => setTagWriteOpen(true)} />
         )}
         {showAfterUndo && <UndoBar batch={lastBatch} variant="after" busy={undoing} disabled={syncing} onUndo={() => undo(lastBatch.id)} onDismiss={() => setJustApplied(null)} name={justApplied.name} />}
+        {showMemories && <MemoriesBand view={view} onPick={(day) => setJump((j) => ({ day, seq: (j ? j.seq : 0) + 1 }))} />}
         <div className="center">{center}</div>
       </main>
       {showTools && screen === 'map' && <MapPanel picked={mapPick} located={mapLocated} top={mapTop} onShowArea={showArea} onGoto={(t) => setMapGoto((g) => ({ key: t.key, seq: (g ? g.seq : 0) + 1 }))} />}
