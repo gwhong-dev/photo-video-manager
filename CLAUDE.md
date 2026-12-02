@@ -1,14 +1,14 @@
 # photo-video-manager 프로젝트 지침 (로컬 Claude Code용)
 
 > **이 파일이 개발 규칙의 유일한 원본이다** (2026-11-12 개발 체계 개편, 결정 기록 [docs/decisions/2026-11-12-dev-workflow-redesign.md](docs/decisions/2026-11-12-dev-workflow-redesign.md)).
-> claude.ai 프로젝트 지침 · claude.ai 메모리 · 전역 `~/.claude/CLAUDE.md` · `docs/` 의 옛 절차 문서 · 옛 대화와 내용이 다르면 **이 파일을 따른다**. 규칙을 바꿀 땐 이 파일을 고치는 PR 로만 바꾼다.
+> claude.ai 프로젝트 지침 · claude.ai 메모리 · `docs/` 의 옛 절차 문서 · 옛 대화와 내용이 다르면 **이 파일을 따른다**. 단, 기록 방식(4-1)은 전역 `~/.claude/CLAUDE.md` 를 따른다 (12/02). 규칙을 바꿀 땐 이 파일을 고치는 PR 로만 바꾼다.
 
 ## 1. 프로젝트
 - 설명: 사진·영상을 날짜 폴더로 정리하고, 비슷한 사진 줄이기·태그·지도로 관리하는 Windows PC 프로그램
 - 스택: Electron + Node.js, 갤러리 화면은 React(Vite) + SQLite
 - 저장소: gwhong-dev/photo-video-manager
 - 작업 시작 시 PROGRESS.md 상단 "현재 상태 · 다음 할 일"만 읽고 한두 줄로 알릴 것
-  docs 문서는 필요할 때만, PROGRESS-LOG.md는 요청할 때만
+  docs 문서는 필요할 때만, PROGRESS-LOG.md(11/12~12/02 기록)는 요청할 때만
 
 필요할 때 볼 문서
 - docs/개발개요-v3.md : 전체 방향, 기능 목록, 결정 사항
@@ -95,19 +95,13 @@ scripts\build-exe.bat   # exe(폴더형) 만들기 → release\win-unpacked
 - 머지된 브랜치 삭제는 맨 나중에. 중간에 권하지 말 것
 - "git pull 후 더블클릭"용 USB 반영 스크립트는 새로 만들지 않음 (기존 `scripts/` 는 그대로 둠)
 
-## 4-1. 작업 기록 (항상 저장소 파일로 — 2026-11-12 사용자 결정)
-Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서로 정리할 수 있도록 **반드시 저장소 파일에 남기고 push** 한다. PR 본문 · 대화에만 두지 않는다 (채팅은 PR · 대화를 못 읽고 저장소 파일만 읽음).
-
-| 무엇을 | 어디에 | 언제 |
-|---|---|---|
-| 작업 1건 = 1줄: 날짜 · PR · 등급 · **문제(왜)** · **해결(무엇을)** · **결과 · 검증** · 노션 후보(✔/—) | `PROGRESS-LOG.md` "🧾 작업 기록" 표 맨 아래 | 기능 PR 안에서, 머지 전 (PR 을 만든 뒤 PR 칸을 `#N` 으로 고쳐 같은 PR 에 push) |
-| 방식을 고른 결정 · 이유 · 버린 안 | `docs/decisions/YYYY-MM-DD-주제.md` | 결정한 PR 안에서 |
-| 포트폴리오 · 노션용 화면 캡처 (고른 것만) | `docs/images/YYYY-MM-DD-주제.png` | 해당 PR 안에서 |
-| 사용자 확인 결과 (소리 듣기 · USB 빼기 등) | 작업 기록 표에 한 줄 (주체 = 사용자) | 다음 PR 안에서 |
-
-- 칸은 짧게(칸당 1~2문장). 세부 숫자 · 파일 이름은 PR 번호로 대신하되, **검증 판정 · 주요 지적은 결과 칸 안에 직접** 적는다 ("PR 참고" 금지 — 채팅은 PR 을 읽지 않음)
+## 4-1. 작업 기록 (12/02 변경 — 전역 `~/.claude/CLAUDE.md` 기록 방식)
+- 할 일 = 노션 '해야할일'. 사용자가 채팅에 붙여넣은 것만 처리한다. Claude 는 노션을 MCP 로 읽거나 쓰지 않는다.
+- 완료 · 의도 = PR 본문: 한 일 · 결정 과정(홍경우 요청 원문 → Claude 제안 → 홍경우가 바꾼 점과 이유 → 최종) · 남은 것. 검증 판정 · 주요 지적도 PR 본문에.
+- 세션 끝에 '노션 개발 기록에 붙여넣을 텍스트' 블록 하나를 준다 (`[MM/DD · 기능 · PR #번호]` + PR 한 줄씩 + PR 없이 정한 결정 + 최종). 자동 요약 직전 · 15만 토큰 전에는 먼저.
+- PROGRESS-LOG.md · docs/decisions 에 줄 · 파일을 추가하지 않는다 (PR 본문과 중복). 예전 기록은 그대로 둔다.
+- 포트폴리오 · 노션용 화면 캡처(고른 것만)는 그대로 `docs/images/YYYY-MM-DD-주제.png` 에 해당 PR 안에서.
 - 캡처 규칙: 저장소가 **공개**라 개인 사진 · 얼굴 · 위치(지도 핀 · 주소) · 이메일 · 이름 · 실제 폴더 경로는 가리거나 찍지 않음. 샘플 사진 화면을 쓴다. 장당 300KB 이하, 작업 중 확인용 캡처는 PR 댓글에만
-- 노션 후보 ✔ = "문제 → 해결" 거리가 되는 작업 (버그 원인 · 안전 · 검증이 실제로 잡은 것)
 
 ## 5. 안전 규칙
 프로그램
@@ -137,7 +131,7 @@ Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서�
 
 ## 7. 세션 · 토큰
 - 긴 대화 이어쓰기 지양. 노션 · 포트폴리오 작업은 코딩 세션과 분리 (claude.ai 채팅에서)
-- PROGRESS.md 상단 "현재 상태 · 다음 할 일"은 20줄 안팎 유지, 그 아래는 사용자 확인 · 나중에 할 일만. 완료 기록은 PROGRESS-LOG.md 로
+- PROGRESS.md 상단 "현재 상태 · 다음 할 일"은 20줄 안팎 유지, 그 아래는 다음 세션에 넘길 메모만. 할 일은 노션, 완료 기록은 PR 본문
 - 위험 작업(L 등급) 검증은 줄이지 않음 — 절약 대상은 S · M
 - 사용자 보고는 단계가 끝났을 때만: PR 생성 · 머지 결과 · 막혔을 때. CI 진행 중 같은 알림마다 답하지 않음
 - **세션 구조 = 메인 1개 + 분기 세션**
@@ -150,7 +144,7 @@ Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서�
   - 작업이 2개 이상이면 기본은 병렬. 같은 파일 · 앞 작업 결과가 필요한 작업만 차례로
   - 분기 지시서는 `.claude/skills/branch-session-brief` 의 틀로 만든다 (PR 먼저 · 기다리는 일은 턴을 끝내지 않기 · 보고 첫 줄 형식). 같은 PC 에서 `npm run check` 를 도는 분기는 2개 이하
   - 메인은 시작한 분기가 20~30분 안에 노트도 PR 도 없으면 `list_sessions` 로 확인해 깨운다 (이건 CI 폴링이 아니라 세션 상태 확인). 노트가 "기다리는 중" 뿐이면 끝난 게 아니다 (2026-11-13 원인 `docs/decisions/2026-11-13-parallel-wait-cause.md`)
-  - PROGRESS.md · PROGRESS-LOG.md 충돌은 main 을 병합해 양쪽 줄을 모두 남김
+  - PROGRESS.md 충돌은 main 을 병합해 양쪽 줄을 모두 남김
 - 메인 교체(메인 대화가 아주 길어졌을 때만, PR 하나 끝날 때마다 넘기지 않음) = **Claude 가 로컬 `start_session` 으로 새 메인을 바로 시작**
   - 넘기기 전: 커밋 · push. PROGRESS.md 는 마지막 PR 에 들어갔는지 확인만 (기록만 하는 PR 금지). 미완료는 "나중에 할 일"
   - fork / 새 세션은 Claude 가 정함: 대화가 짧고 맥락이 필요하면 fork, 길면 새 세션 + 인수인계
@@ -160,12 +154,8 @@ Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서�
     1.목표 2.완료 3.진행 중 4.결정 사항 5.변경 파일 6.다음 할 일(하나)
     마지막 줄: "PROGRESS.md 상단만 읽고 6번부터 이어서 진행해줘"
 
-## 통합문서 트리 등록
-- 통합문서: https://claude.ai/artifact/SJuyeJswRQbMnP364V9gzK
-- 아티팩트(Docs · Design · HTML)를 만들면 작업 끝에 photo-artifact-tree 스킬을 쓴다.
-- Claude Docs 를 열 수 없으면 PROGRESS-LOG.md 비고에
-  "트리 등록 필요: 제목 · 링크 · 탭"을 남기고 사용자에게 알린다.
-- 스킬 원본은 .claude/skills/photo-artifact-tree/SKILL.md. 고치면 계정 스킬도 맞춘다.
+## 통합문서 (12/02 갱신 중단)
+- 통합문서 https://claude.ai/artifact/SJuyeJswRQbMnP364V9gzK 는 12/02 까지의 자료로만 둔다. photo-artifact-tree 스킬은 쓰지 않는다.
 
 ## 화면 디자인
 - Figma: https://www.figma.com/design/QM0MduYMErt4ZpcamBQ19s (v0.2)
