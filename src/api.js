@@ -50,13 +50,22 @@ export const api = {
   listSimilar: () => gallery().listSimilar(),
   keepAllSimilar: (ids) => gallery().keepAllSimilar(ids), // "모두 남기기"를 다음 실행에도 기억
   clearSimilarKeeps: () => gallery().clearSimilarKeeps(),
-  previewDiscard: (ids) => gallery().previewDiscard(ids),
-  discardSimilar: (ids) => gallery().discardSimilar(ids),
+  previewDiscard: (ids, whole) => gallery().previewDiscard(ids, whole || []), // whole = 모두 버리는 묶음의 번호 (2026-11-24)
+  discardSimilar: (ids, whole) => gallery().discardSimilar(ids, whole || []),
   previewTrash: (ids) => gallery().previewTrash(ids), // 갤러리에서 고른 사진 휴지통으로: 미리보기
   trashSelected: (ids) => gallery().trashSelected(ids), // 갤러리에서 고른 사진 휴지통으로: 옮기기
+  previewRotate: (id) => gallery().previewRotate(id), // 돌리기: 미리보기 (원본 바꾸기면 어디로 옮기는지)
+  rotate: (id, turn, mode) => gallery().rotate(id, turn, mode), // 돌리기: 실행 (mode 'copy' | 'replace')
+  // 같은 영상 (두 번 저장된 영상, 2026-11-24)
+  listSameVideo: () => gallery().listSameVideo(),
+  previewSameVideo: (ids) => gallery().previewSameVideo(ids),
+  discardSameVideo: (ids) => gallery().discardSameVideo(ids),
+  onSameVideoProgress: (cb) => gallery().onSameVideoProgress(cb),
   onSimilarProgress: (cb) => gallery().onSimilarProgress(cb),
   aiState: () => gallery().aiState(),
   aiDownload: () => gallery().aiDownload(),
+  aiSearchDownload: () => gallery().aiSearchDownload(),
+  meaningState: (q) => gallery().meaningState(q),
   onAiProgress: (cb) => gallery().onAiProgress(cb),
   // 날짜 없음 채우기 (_날짜없음 → 앨범 정보 날짜의 날짜 폴더)
   fillPreview: () => gallery().fillPreview(),
@@ -64,6 +73,11 @@ export const api = {
   fillUndo: () => gallery().fillUndo(),
   fillPickFolder: () => gallery().fillPickFolder(),
   fillClearFolders: () => gallery().fillClearFolders(),
+  // 태그를 파일에 쓰기 (31 ②)
+  tagWriteInfo: () => gallery().tagWriteInfo(),
+  tagWrite: () => gallery().tagWrite(),
+  onTagWriteProgress: (cb) => gallery().onTagWriteProgress(cb),
+  onTagWriteAsk: (cb) => gallery().onTagWriteAsk(cb),
   rescan: () => gallery().rescan(),
   openScreen: (name) => gallery().openScreen(name),
   // 구독을 끊는 함수를 돌려줘요 (React에서 정리할 때 써요)

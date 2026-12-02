@@ -603,6 +603,155 @@ const ITEMS = [
         out.push(sub('9b 촬영 정보가 있으면 앨범 정보보다 촬영 정보가 우선',
           at(dated).dateFrom === '촬영정보' && at(dated).relDir === path.join('2020', '05', '06'), `${at(dated).dateFrom} ${at(dated).relDir}`));
       }
+      // 9c Google 포토 내보내기(Takeout): 촬영 정보가 없는 사진도 옆 JSON 의 photoTakenTime 으로 날짜 폴더에 감 (exiftool 은 가짜)
+      {
+        const { keyOf } = require('../lib/planner');
+        const { mediaNameOf } = require('../lib/takeout-info');
+        const root9 = path.join(env.tmp, 'takeout-date');
+        const tk = path.join(root9, 'source', 'Takeout', 'Google 포토', 'Photos from 2019');
+        const bk9 = path.join(root9, 'backup');
+        fs.mkdirSync(tk, { recursive: true });
+        fs.mkdirSync(bk9, { recursive: true });
+        const w = (p, s) => (fs.writeFileSync(p, s), p);
+        const j = (title, ts) => JSON.stringify({ title, photoTakenTime: { timestamp: String(ts) }, creationTime: { timestamp: '1700000000' } });
+        const T = (y, mo, d, h, mi) => Math.floor(Date.UTC(y, mo - 1, d, h, mi) / 1000); // 세계 표준시 초
+        const dayOf = (sec) => { const t = new Date(sec * 1000); return path.join(String(t.getFullYear()), String(t.getMonth() + 1).padStart(2, '0'), String(t.getDate()).padStart(2, '0')); };
+        const p2 = (v) => String(v).padStart(2, '0');
+        const localExif = (sec) => { const t = new Date(sec * 1000); return `${t.getFullYear()}:${p2(t.getMonth() + 1)}:${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}`; }; // 이 PC 시간대로 쓴 EXIF 모양
+        const old = w(path.join(tk, 'IMG_0001.JPG'), 'old json'); // IMG_0001.JPG.json (예전 모양)
+        w(path.join(tk, 'IMG_0001.JPG.json'), j('IMG_0001.JPG', T(2019, 3, 1, 3, 0)));
+        const supp = w(path.join(tk, 'IMG_0002.jpg'), 'new json'); // .supplemental-metadata.json (새 모양)
+        w(path.join(tk, 'IMG_0002.jpg.supplemental-metadata.json'), j('IMG_0002.jpg', T(2019, 4, 2, 3, 0)));
+        const cut = w(path.join(tk, 'IMG_0003.jpg'), 'cut json'); // 이름이 잘린 JSON
+        w(path.join(tk, 'IMG_0003.jpg.supplemental-me.json'), j('IMG_0003.jpg', T(2019, 5, 3, 3, 0)));
+        const first = w(path.join(tk, 'IMG_0004.jpg'), 'first'); // 같은 이름 두 장: (1) 은 IMG_0004.jpg(1).json
+        const second = w(path.join(tk, 'IMG_0004(1).jpg'), 'second');
+        w(path.join(tk, 'IMG_0004.jpg.json'), j('IMG_0004.jpg', T(2019, 6, 4, 3, 0)));
+        w(path.join(tk, 'IMG_0004.jpg(1).json'), j('IMG_0004.jpg', T(2019, 7, 5, 3, 0)));
+        const edited = w(path.join(tk, 'IMG_0001-edited.JPG'), 'edited'); // 편집본은 원본 JSON 을 같이 씀
+        const late = w(path.join(tk, 'IMG_0005.jpg'), 'late utc'); // 밤 11시 30분(UTC)은 한국에선 다음 날
+        w(path.join(tk, 'IMG_0005.jpg.json'), j('IMG_0005.jpg', T(2019, 8, 14, 23, 30)));
+        const longName = 'Screenshot_very_long_original_file_name_from_phone.png'; // JSON 이름이 잘려도 title 로 찾음
+        const byTitle = w(path.join(tk, longName), 'long');
+        w(path.join(tk, 'Screenshot_very_long_original_file_name_fro.json'), j(longName, T(2019, 9, 6, 3, 0)));
+        const named = w(path.join(tk, 'KakaoTalk_20180102_101010.jpg'), 'kakao'); // 파일 이름 날짜가 구글 정보보다 우선
+        w(path.join(tk, 'KakaoTalk_20180102_101010.jpg.json'), j('KakaoTalk_20180102_101010.jpg', T(2019, 10, 7, 3, 0)));
+        const shot = w(path.join(tk, 'IMG_0006.jpg'), 'shot'); // 촬영 정보가 가장 먼저
+        w(path.join(tk, 'IMG_0006.jpg.json'), j('IMG_0006.jpg', T(2019, 11, 8, 3, 0)));
+        const noTime = w(path.join(tk, 'IMG_0007.jpg'), 'no time'); // photoTakenTime 이 없으면 업로드 시각(creationTime)은 쓰지 않음
+        w(path.join(tk, 'IMG_0007.jpg.json'), JSON.stringify({ title: 'IMG_0007.jpg', creationTime: { timestamp: '1700000000' } }));
+        const twinName = 'Screenshot_another_long_original_file_name_here.png'; // 번호 없는 잘린 JSON 둘이 같은 title(여러 zip 을 합친 경우) → 어느 쪽인지 몰라 쓰지 않음
+        const twin = w(path.join(tk, twinName), 'ambiguous');
+        w(path.join(tk, 'Screenshot_another_long_original_file_name_h.json'), j(twinName, T(2019, 12, 9, 3, 0)));
+        w(path.join(tk, 'Screenshot_another_long_original_file_name_he.json'), j(twinName, T(2019, 12, 10, 3, 0)));
+        w(path.join(tk, 'metadata.json'), JSON.stringify({ title: 'Photos from 2019' })); // 앨범 정보 JSON
+        w(path.join(tk, 'broken.jpg.json'), '{ 깨진 json');
+        const lone = w(path.join(tk, 'IMG_0008.jpg'), 'lone'); // 원본 JSON 이 빠지고 (1) JSON 만 있음 → 원본은 (1) 날짜를 받지 않음
+        const loneNo = w(path.join(tk, 'IMG_0008(1).jpg'), 'lone (1)');
+        w(path.join(tk, 'IMG_0008.jpg(1).json'), j('IMG_0008.jpg', T(2019, 2, 11, 3, 0)));
+        const fakeEt = {
+          read: async (paths) => paths.map((p) => ({ SourceFile: p, ...(keyOf(p) === keyOf(shot) ? { DateTimeOriginal: '2020:05:06 07:08:09' } : {}) })),
+        };
+        const plan9 = await makePlan({ source: path.join(root9, 'source'), backupRoot: bk9, includeSub: true }, fakeEt);
+        const at = (p) => plan9.items.find((it) => keyOf(it.src) === keyOf(p));
+        const show = (ps) => ps.map((p) => `${at(p).dateFrom} ${at(p).relDir}`).join(' / ');
+        out.push(sub('9c Takeout JSON 세 모양(.json · .supplemental-metadata.json · 잘린 이름)에서 찍은 시각을 읽어 날짜 폴더로 (출처: 구글정보)',
+          [[old, T(2019, 3, 1, 3, 0)], [supp, T(2019, 4, 2, 3, 0)], [cut, T(2019, 5, 3, 3, 0)]].every(([p, t]) => at(p).dateFrom === '구글정보' && at(p).relDir === dayOf(t)),
+          show([old, supp, cut])));
+        out.push(sub('9c 같은 이름 두 장은 (1) 번호로 짝을 맞추고, 편집본(-edited)은 원본 JSON 날짜',
+          at(first).relDir === dayOf(T(2019, 6, 4, 3, 0)) && at(second).relDir === dayOf(T(2019, 7, 5, 3, 0)) && at(edited).relDir === dayOf(T(2019, 3, 1, 3, 0))
+            && at(lone).relDir === '_날짜없음' && at(loneNo).relDir === dayOf(T(2019, 2, 11, 3, 0)),
+          show([first, second, edited, lone, loneNo])));
+        out.push(sub('9c 시각은 세계 표준시라 이 PC 시간대로 바꿔 날짜 폴더를 정함 (밤 11시 30분 UTC) · JSON 이름이 잘려도 title 로 찾음',
+          at(late).relDir === dayOf(T(2019, 8, 14, 23, 30)) && at(late).date === localExif(T(2019, 8, 14, 23, 30))
+            && (new Date(T(2019, 8, 14, 23, 30) * 1000).getTimezoneOffset() === 0 || at(late).date !== '2019:08:14 23:30:00') && at(byTitle).dateFrom === '구글정보' && at(byTitle).relDir === dayOf(T(2019, 9, 6, 3, 0)),
+          `${show([late, byTitle])} / ${at(late).date}`));
+        out.push(sub('9c 촬영 정보 → 파일 이름 → 구글 정보 순서 (카톡 이름 날짜 · 촬영 정보가 JSON 보다 우선)',
+          at(shot).dateFrom === '촬영정보' && at(named).dateFrom === '파일이름' && at(named).relDir === path.join('2018', '01', '02'),
+          show([shot, named])));
+        out.push(sub('9c 찍은 시각이 없는 JSON(업로드 시각만) · 같은 title 이 둘인 사진은 날짜없음, 앨범 metadata.json · 깨진 JSON 은 건너뜀',
+          at(noTime).relDir === '_날짜없음' && at(twin).relDir === '_날짜없음' && plan9.stats.byFrom['구글정보'] === 9
+            && mediaNameOf('metadata.json') === null && mediaNameOf('IMG_1.jpg.supplemental-metadata(2).json') === 'IMG_1(2).jpg',
+          `${show([noTime, twin])} / 구글정보 ${plan9.stats.byFrom['구글정보']}`));
+      }
+      // 9d 파일 이름 날짜: 메신저 · 스크린샷 모양과 13자리 밀리초 이름
+      {
+        const D = require('../lib/dates');
+        const ymd = (n) => { const f = D.dateFromName(n); return f ? `${f.parts.y}-${f.parts.mo}-${f.parts.d}` : null; };
+        const ms = Date.UTC(2024, 2, 28, 11, 45, 12); // 2024-03-28 11:45:12 UTC
+        const lt = new Date(ms);
+        const want = `${lt.getFullYear()}-${lt.getMonth() + 1}-${lt.getDate()}`;
+        const cases = [
+          ['IMG-20250328-WA0001.jpg', '2025-3-28'], // WhatsApp
+          ['VID-20250328-WA0002.mp4', '2025-3-28'],
+          ['KakaoTalk_Photo_2025-03-28-20-45-12.jpeg', '2025-3-28'],
+          ['Screenshot_20250328-204512_KakaoTalk.jpg', '2025-3-28'],
+          ['스크린샷 2025-03-28 204512.png', '2025-3-28'],
+          ['photo_2025-03-28_20-45-12.jpg', '2025-3-28'], // 텔레그램
+          [`FB_IMG_${ms}.jpg`, want], // 페이스북
+          [`mmexport${ms}.jpg`, want], // 위챗
+          [`${ms}.jpg`, want],
+          ['IMG_0433.HEIC', null],
+          ['FB_IMG_99999.jpg', null], // 13자리가 아님
+          [`IMG_${ms}.jpg`, null], // 모르는 머리말 뒤 숫자는 날짜로 보지 않음
+          ['9999999999999.jpg', null], // 1 로 시작하지 않음 (먼 미래)
+          [`${ms} (1).jpg`, want], // 같은 이름 두 번째
+          ['1234567890123_abc.jpg', null], // 머리말 없이 숫자 ID 로 시작하는 이름은 날짜로 보지 않음
+          ['1503154123456-photo.jpg', null],
+        ];
+        const bad = cases.filter(([n, w]) => ymd(n) !== w).map(([n, w]) => `${n}: ${ymd(n)} (기대 ${w})`);
+        out.push(sub('9d 메신저 · 스크린샷 · 13자리 밀리초 이름에서 날짜 읽기, 모르는 모양은 날짜 없음', bad.length === 0, bad.join(' / ')));
+      }
+      // 9e 해외 영상 시간대: UTC 로만 적힌 영상(안드로이드 · 카메라)은 같은 폴더 12시간 안 사진의 시간대를 빌림 (exiftool 은 가짜)
+      //    가짜 exiftool 도 진짜처럼 영상 CreateDate 를 "이 PC 시간대 + 시간대 글자"로 돌려줘요 → 어느 PC 에서 돌려도 같은 기대값
+      {
+        const { keyOf } = require('../lib/planner');
+        const D = require('../lib/dates');
+        const root9e = path.join(env.tmp, 'video-tz');
+        const bk9e = path.join(root9e, 'backup');
+        const dirs = ['trip', 'far', 'other'].map((d) => path.join(root9e, 'source', d));
+        for (const d of [...dirs, bk9e]) fs.mkdirSync(d, { recursive: true });
+        const [trip, far, other] = dirs;
+        const p2 = (v) => String(v).padStart(2, '0');
+        const pcExif = (ms, withZone) => { // 이 PC 시간대로 쓴 EXIF 모양 (exiftool -api QuickTimeUTC 처럼)
+          const t = new Date(ms);
+          const off = -t.getTimezoneOffset();
+          const z = `${off < 0 ? '-' : '+'}${p2(Math.floor(Math.abs(off) / 60))}:${p2(Math.abs(off) % 60)}`;
+          return `${t.getFullYear()}:${p2(t.getMonth() + 1)}:${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}${withZone ? z : ''}`;
+        };
+        const w = (p) => (fs.writeFileSync(p, path.basename(p)), p);
+        const vMs = Date.UTC(2019, 7, 14, 3, 30); // 미국 서부 8월 13일 저녁 8시 30분 (-07:00) = 한국 14일 낮 12시 30분
+        const vid = w(path.join(trip, 'VID_x.mp4')); // 이름에 날짜 없는 영상
+        const photo = w(path.join(trip, 'PXL_a.jpg'));
+        const iphone = w(path.join(trip, 'IMG_9001.mp4'));
+        const farVid = w(path.join(far, 'VID_far.mp4'));
+        const farPhoto = w(path.join(far, 'PXL_far.jpg'));
+        const lonely = w(path.join(other, 'VID_other.mp4'));
+        const metaOf = {
+          [keyOf(vid)]: { CreateDate: pcExif(vMs, true), FileType: 'MP4' },
+          [keyOf(photo)]: { DateTimeOriginal: '2019:08:13 20:00:00', OffsetTimeOriginal: '-07:00', FileType: 'JPEG' }, // 30분 전 사진
+          [keyOf(iphone)]: { KeysCreationDate: '2019:08:13 20:40:00-07:00', CreateDate: pcExif(vMs + 600000, true), FileType: 'MP4' },
+          [keyOf(farVid)]: { CreateDate: pcExif(vMs, true), FileType: 'MP4' },
+          [keyOf(farPhoto)]: { DateTimeOriginal: '2019:08:12 08:00:00', OffsetTimeOriginal: '-07:00', FileType: 'JPEG' }, // 12시간보다 멂
+          [keyOf(lonely)]: { CreateDate: pcExif(vMs, true), FileType: 'MP4' }, // 같은 폴더에 사진 없음
+        };
+        const fakeEt9e = { read: async (paths) => paths.map((p) => ({ SourceFile: p, ...(metaOf[keyOf(p)] || {}) })) };
+        const plan9e = await makePlan({ source: path.join(root9e, 'source'), backupRoot: bk9e, includeSub: true }, fakeEt9e);
+        const at = (p) => plan9e.items.find((it) => keyOf(it.src) === keyOf(p));
+        const show = (ps) => ps.map((p) => `${at(p).date} ${at(p).zone || '-'}`).join(' / ');
+        out.push(sub('9e UTC 로만 적힌 영상은 같은 폴더 30분 전 사진의 시간대(-07:00)로 현지 시각 · 날짜 폴더를 정함',
+          at(vid).date === '2019:08:13 20:30:00' && at(vid).relDir === path.join('2019', '08', '13') && at(vid).zone === '-07:00 (사진)'
+            && at(vid).name.startsWith('2019-08-13_203000'),
+          `${show([vid])} ${at(vid).relDir}`));
+        out.push(sub('9e 시간대가 든 아이폰 영상 · 12시간보다 먼 사진 · 다른 폴더 사진은 빌리지 않고 지금처럼 (이 PC 시간대)',
+          at(iphone).date === '2019:08:13 20:40:00' && !at(iphone).zone
+            && at(farVid).date === pcExif(vMs, false) && !at(farVid).zone && at(lonely).date === pcExif(vMs, false) && !at(lonely).zone,
+          show([iphone, farVid, lonely])));
+        out.push(sub('9e 시간대 글자 읽기: +05:30 · -07:00 · 없는 시간대 · 시간대 없는 시각',
+          D.offsetMinutes('+05:30') === 330 && D.offsetMinutes('-07:00') === -420 && D.offsetMinutes('+25:00') === null
+            && D.instantOfExif('2019:08:14 12:30:00+09:00') === vMs && D.instantOfExif('2019:08:14 12:30:00') === null,
+          `${D.offsetMinutes('+05:30')} ${D.instantOfExif('2019:08:14 12:30:00+09:00')}`));
+      }
       return out;
     },
   },
@@ -1011,14 +1160,20 @@ const ITEMS = [
         out.push(sub('12o 원본 확인 진행 표시 (파일마다 n/전체)', calls.length === total && last.done === total && last.total === total, `알림 ${calls.length}번, 마지막 ${last.done}/${last.total} (후보 ${total})`));
       }
 
-      // 12p 배너 개수 = 확인 창 개수: 크기가 달라서 정리되지 않을 중복은 빠른 확인에서도 빠짐 (실사용 재테스트 발견)
+      // 12p 배너 개수 = 확인 창 개수 (실사용 재테스트 발견)
+      //   2026-11-23: 크기가 다른 중복도 처음 배너에는 후보예요 (백업 파일에 태그를 쓰면 크기가 바뀜, lib/content-hash.js)
+      //   확인 창(정리 직전 확인)에서 내용 지문까지 달라 남기면 까닭이 기록돼(cleanSkip) 다음 배너부터 확인 창과 같아져요
       if (!cleaner || !cleaner.cleanCandidates) {
         out.push(missing('12p 배너 개수와 확인 창 개수가 같음'));
       } else {
         const c = makeCase('12p');
-        const quick = cleaner.cleanCandidates(c.job).map((it) => it.i).sort().join(',');
-        const strict = (await cleaner.cleanTargets(c.job)).map((it) => it.i).sort().join(',');
-        out.push(sub('12p 배너 개수와 확인 창 개수가 같음', quick === strict, `배너 ${quick} / 확인 창 ${strict}`));
+        const ids = (list) => list.map((it) => it.i).sort().join(',');
+        const first = ids(cleaner.cleanCandidates(c.job));
+        const differ = async () => ({ same: false, why: '백업 파일과 내용(지문)이 달라 남김', lasting: true }); // 내용도 다른 백업
+        const strict = ids(await cleaner.cleanTargets(c.job, { store: c.store, sameContent: differ }));
+        const quick = ids(cleaner.cleanCandidates(c.job));
+        out.push(sub('12p 확인 창에서 내용이 달라 남긴 중복은 기록돼 다음 배너 개수가 확인 창과 같음', quick === strict && first.split(',').includes('3') && !!c.job.items[3].cleanSkip,
+          `처음 배너 ${first} / 확인 창 ${strict} / 다음 배너 ${quick} (${c.job.items[3].cleanSkip || '기록 없음'})`));
       }
 
       // 12q 휴지통 경고는 실제 설정으로 계산, 설정을 모를 때만 드라이브의 5% (실사용 재테스트 발견)
@@ -1207,7 +1362,7 @@ const ITEMS = [
           fs.writeFileSync(p, text);
           return p;
         };
-        // 여러 경우: 결과 그대로인지 (기대: 정리 대상은 done, dup, conv 세 개)
+        // 여러 경우: 결과 그대로인지 (기대: 정리 대상은 done, dup, size, conv 네 개)
         const keepA = put('backup/a.jpg', 'aaaa');
         const link = path.join(d, 'src/link.jpg');
         fs.mkdirSync(path.dirname(link), { recursive: true });
@@ -1215,7 +1370,7 @@ const ITEMS = [
         const items = [
           { i: 'done', src: put('src/done.jpg', 'x'), status: 'done', finalPath: put('backup/done.jpg', 'x') },
           { i: 'dup', src: put('src/dup.jpg', 'aaaa'), status: 'dup', dupOf: keepA },
-          { i: 'size', src: put('src/size.jpg', 'aaa'), status: 'dup', dupOf: keepA }, // 크기 다름 → 빠짐
+          { i: 'size', src: put('src/size.jpg', 'aaa'), status: 'dup', dupOf: keepA }, // 크기 다름 → 후보 (2026-11-23, 태그 쓴 백업일 수 있어 정리 직전에 내용 지문으로 봄)
           { i: 'conv', src: put('src/conv.heic', 'h'), status: 'dup', converted: true, sameShot: true, dupOf: keepA },
           { i: 'link', src: link, status: 'dup', dupOf: keepA }, // 같은 파일 → 빠짐
           { i: 'nosrc', src: path.join(d, 'src/없음.jpg'), status: 'dup', dupOf: keepA }, // 원본 없음 → 빠짐
@@ -1235,7 +1390,7 @@ const ITEMS = [
         } finally {
           for (const n of names) fs[n] = orig[n];
         }
-        out.push(sub('12w 빠른 확인 결과 그대로 (크기 다름 · 같은 파일 · 없는 파일 · 확인 필요는 빠짐)', got === 'done,dup,conv', `대상 ${got} (기대 done,dup,conv)`));
+        out.push(sub('12w 빠른 확인 결과 그대로 (같은 파일 · 없는 파일 · 확인 필요는 빠짐, 크기 다름은 후보)', got === 'done,dup,size,conv', `대상 ${got} (기대 done,dup,size,conv)`));
         out.push(sub('12w 빠른 확인은 원본마다 디스크를 두 번 이하로 읽음', reads <= items.length * 2, `${items.length}개에 ${reads}번`));
         // 시간: 중복 6,000개 (작은 파일 12,000개) → 6만 개로 환산
         const N = 6000;
@@ -1753,6 +1908,8 @@ const ITEMS = [
   ...require('./check-korean-hook').items,
   // 58번은 원본 정리 확인 창의 중복 비교 점검 (scripts/check-dup-compare.js)
   ...require('./check-dup-compare').items,
+  // 72번은 갤러리 썸네일 · 큰 그림을 따로 도는 프로그램에서 만드는 점검 (scripts/check-gallery-thumb-proc.js)
+  ...require('./check-gallery-thumb-proc').items,
   // 60번은 가져오기 전 거르기 + 가져올 때 태그 점검 (scripts/check-import-screening.js)
   ...require('./check-import-screening').items,
   // 61번은 날짜 칸에서 이 날 사진 휴지통으로 점검 (scripts/check-day-trash.js)
@@ -1763,6 +1920,24 @@ const ITEMS = [
   ...require('./check-pick-suggest').items,
   // 64번은 비슷한 사진 크게 비교 + 라이브 포토 재생 점검 (scripts/check-compare-live.js)
   ...require('./check-compare-live').items,
+  // 66번은 사진 · 영상 돌리기 점검 (scripts/check-media-edit.js)
+  ...require('./check-media-edit').items,
+  // 67번은 내용 지문 비교 점검 — 백업 파일에 태그를 써도 같은 사진으로 보기 (scripts/check-content-hash.js)
+  ...require('./check-content-hash').items,
+  // 68번은 영상 화면 데이터 지문 점검 — 이름이 다른 같은 영상을 또 저장하지 않기 (scripts/check-video-hash.js)
+  ...require('./check-video-hash').items,
+  // 69번은 태그를 사진 · 영상 파일에 쓰기 점검 (scripts/check-tag-write.js)
+  ...require('./check-tag-write').items,
+  // 70번은 작은 진행 창 점검 — 큰 창을 최소화하면 오른쪽 아래에 뜨는 창 (scripts/check-mini-progress.js)
+  ...require('./check-mini-progress').items,
+  // 71번은 비슷한 사진 화면의 "같은 영상" 묶음 점검 — 두 번 저장된 영상 정리 (scripts/check-same-video.js)
+  ...require('./check-same-video').items,
+  // 73번은 앱 안 영상 재생 점검 — 패널에서 재생 · 건너뛰기 (scripts/check-video-player.js)
+  ...require('./check-video-player').items,
+  // 74번은 갤러리 위 "몇 년 전 오늘" 띠 점검 (scripts/check-memories.js)
+  ...require('./check-memories').items,
+  // 75번은 뜻으로 찾기 점검 — 다국어 CLIP 글 모델 · 받기 · 사진 번호 거르기 (scripts/check-meaning.js)
+  ...require('./check-meaning').items,
 ];
 
 // ---------- 수동 샘플 처리 결과 표 (참고용) ----------

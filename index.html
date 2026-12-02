@@ -122,6 +122,17 @@
     .cd-kind { flex: none; width: 72px; color: #B3AFA5; }
     .cd-name { flex: 1; word-break: break-all; }
     .cd-folder { flex: none; color: #8C887E; font-size: 12px; }
+    /* 🔍 샘플 크게 보기: 확인 창 위에 겹쳐 뜨는 보기 (← → 로 넘기기, Esc 로 닫기) */
+    #cdViewer { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; background: rgba(51, 50, 47, 0.97); color: #F1EEE6; }
+    #cdViewer[hidden] { display: none; }
+    #cdViewer .cv-top { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #55534E; }
+    #cdViewer .cv-count { flex: none; color: #B3AFA5; font-size: 13px; }
+    #cdViewer .cv-name { flex: 1; min-width: 0; word-break: break-all; }
+    #cdViewer .cv-main { flex: 1; min-height: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+    #cdViewer .cv-stage { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #B3AFA5; }
+    #cdViewer .cv-stage img { max-width: 100%; max-height: calc(100% - 40px); object-fit: contain; }
+    #cdViewer .cv-nav { flex: none; width: 44px; height: 88px; font-size: 22px; }
+    #cdViewer .cv-nav:disabled { opacity: 0.3; }
     .cd-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 22px; border-top: 1px solid #55534E; background: #33322F; border-radius: 0 0 10px 10px; }
     /* 🔁 중복 원본 비교: 왼쪽 = 라이브러리에 남는 파일, 오른쪽 = 정리될 원본 (2026-11-18) */
     #cleanDialog.wide { width: min(920px, 94vw); }
@@ -161,14 +172,14 @@
 
   <!-- 2. 이어하기 배너 (남은 작업이 있을 때만 보여요) -->
   <div class="card" id="banner">
-    <div><b>📌 진행 중인 작업이 있어요</b> <span class="muted" id="bannerFrom"></span></div>
+    <div><b id="bannerTitle">📌 진행 중인 가져오기가 있어요</b> <span class="muted" id="bannerFrom"></span></div>
     <div class="chips" id="bannerChips"></div>
     <div id="folderNote" class="warnline" style="display:none"></div>
     <div class="row" style="margin-top:10px">
       <button class="primary" id="nextBtn">▶ 이어서 실행</button>
       <button id="retryBtn" style="display:none">🔁 실패한 0개 다시 시도</button>
-      <button id="trashBtn">🧹 원본 정리</button>
-      <button id="finishBtn">✔ 작업 끝내기</button>
+      <button id="trashBtn">🧹 원본 정리하기</button>
+      <button id="finishBtn">✔ 원본은 두고 이 가져오기 마치기</button>
       <button class="danger" id="cancelBtn">✖ 작업 취소</button>
     </div>
   </div>
@@ -248,8 +259,8 @@
         <div class="cd-sample-head">
           <b id="cdCompareTitle">🔁 중복 원본 비교</b>
           <span class="cd-cmp-tools">
-            <button class="small" id="cdCmpAllClean">모두 정리하기로</button>
-            <button class="small" id="cdCmpAllKeep">모두 남기기로</button>
+            <button class="small" id="cdCmpAllClean">모두 체크 (정리)</button>
+            <button class="small" id="cdCmpAllKeep">모두 체크 풀기 (남김)</button>
           </span>
         </div>
         <div class="cd-sub" id="cdCompareInfo"></div>
@@ -271,6 +282,19 @@
       <!-- 휴지통에 다 담기지 않을 때만 보여요: 그래도 휴지통으로 (먼저 넣은 것부터 비워져 사실상 되살릴 수 없음) -->
       <button id="cdGoBin" hidden>휴지통으로 옮기기</button>
       <button class="cd-go" id="cdGo">원본 정리하기</button>
+    </div>
+    <div id="cdViewer" hidden>
+      <div class="cv-top">
+        <span class="cv-count" id="cvCount"></span>
+        <span class="cv-name" id="cvName"></span>
+        <button class="small" id="cvOpen">Windows 에서 열기</button>
+        <button class="small" id="cvClose">크게 보기 닫기</button>
+      </div>
+      <div class="cv-main">
+        <button class="cv-nav" id="cvPrev" title="이전 (←)">‹</button>
+        <div class="cv-stage" id="cvStage"></div>
+        <button class="cv-nav" id="cvNext" title="다음 (→)">›</button>
+      </div>
     </div>
   </dialog>
 
@@ -355,6 +379,12 @@
     };
 
     // ---------- 이어하기 배너 ----------
+    // 가져올 폴더를 버튼에 짧게: 드라이브면 "D:", 아니면 "가져올 폴더" (전체 경로는 제목 옆에 있어요)
+    function sourceName(p) {
+      const m = /^([A-Za-z]):/.exec(String(p || ''));
+      return m ? `${m[1].toUpperCase()}:` : '가져올 폴더';
+    }
+
     function setJob(info) {
       job = info;
       renderFolderNote();
@@ -383,6 +413,11 @@
       $('retryBtn').textContent = `🔁 실패한 ${num(s.fail)}개 다시 시도`;
       $('trashBtn').style.display = info.deletable !== 0 ? '' : 'none'; // 세는 중(null)이어도 누를 수 있어요 (누르면 처음부터 확인해요)
       $('finishBtn').style.display = s.todo ? 'none' : '';
+      // 버튼 글자는 누르면 생기는 일을 그대로 (2026-11-24 사용자: "원본 정리" · "작업 끝내기"가 무슨 뜻인지 안 읽힘)
+      const src = sourceName(info.source);
+      $('bannerTitle').textContent = s.todo ? '📌 진행 중인 가져오기가 있어요' : `📌 가져오기가 끝났어요 (${num(s.total)}개)`;
+      $('trashBtn').textContent = info.deletable ? `🧹 ${src} 원본 ${num(info.deletable)}개 정리하기` : `🧹 ${src} 원본 정리하기`;
+      $('finishBtn').textContent = info.deletable === 0 ? '✔ 이 가져오기 마치기' : `✔ 원본은 ${src}에 두고 이 가져오기 마치기`;
       $('cancelBtn').style.display = s.todo ? '' : 'none';
     }
 
@@ -397,7 +432,7 @@
       if (s.renamed) c.appendChild(chip(`🔁 _번호 붙음 ${num(s.renamed)}`, 'orange'));
       if (s.skip) c.appendChild(chip(`✔ 이미 정리됨 ${num(s.skip)}`));
       if (s.unsure) c.appendChild(chip(`⚠ 확인 필요 (이미 있는 파일과 같은지 모름) ${num(s.unsure)}`, 'red'));
-      c.appendChild(chip(`날짜 출처: 촬영정보 ${num(s.byFrom['촬영정보'])} · 파일이름 ${num(s.byFrom['파일이름'])} · 앨범정보 ${num(s.byFrom['앨범정보'])} · 없음 ${num(s.byFrom['없음'])}`));
+      c.appendChild(chip(`날짜 출처: 촬영정보 ${num(s.byFrom['촬영정보'])} · 파일이름 ${num(s.byFrom['파일이름'])}${s.byFrom['구글정보'] ? ` · 구글정보 ${num(s.byFrom['구글정보'])}` : ''} · 앨범정보 ${num(s.byFrom['앨범정보'])} · 없음 ${num(s.byFrom['없음'])}`));
     }
 
     // ---------- 요약 칩 (실행한 뒤 결과) ----------
@@ -703,17 +738,30 @@
     });
 
     // n: 이번에 처리할 개수 (안 주면 "한 번에 N개" 칸 값)
+    let starting = false; // 공간을 재고 묻는 중이에요 (그 사이 작은 창 ▶ · 버튼을 또 눌러도 한 번만 시작)
     async function runBatch(n = batchSize()) {
-      // 남은 공간 먼저 확인 (모자라면 시작 안 함, 80% 넘으면 한 번 더 물어봄)
-      const space = await api.spaceInfo(n);
-      if (space && !space.ok) {
-        setStatus('⛔ ' + space.warning + '\n백업 드라이브 공간을 비우거나 한 번에 처리할 개수를 줄여 주세요.');
+      if (busy || starting) return;
+      starting = true;
+      let go = false;
+      try {
+        // 남은 공간 먼저 확인 (모자라면 시작 안 함, 80% 넘으면 한 번 더 물어봄)
+        const space = await api.spaceInfo(n);
+        if (space && !space.ok) {
+          setStatus('⛔ ' + space.warning + '\n백업 드라이브 공간을 비우거나 한 번에 처리할 개수를 줄여 주세요.');
+        } else {
+          go = !(space && space.warning && !confirm(`⚠️ ${space.warning}\n\n그래도 실행할까요?`));
+        }
+      } finally {
+        starting = false;
+      }
+      if (!go) {
+        await askTrashLater(); // 시작하지 않았으면 미뤄 둔 원본 확인 질문을 지금 물어요
         return;
       }
-      if (space && space.warning && !confirm(`⚠️ ${space.warning}\n\n그래도 실행할까요?`)) return;
 
       setBusy(true, true);
       pauseClicked = false;
+      trashOfferLater = false; // 미뤄 둔 원본 확인 질문은 이번 회차가 끝날 때 다시 물어요
       $('bar').value = 0;
       $('progressText').textContent = '⏳ 시작합니다...';
       setStatus('⏳ 처리 중... (일시정지를 누르면 지금 파일까지만 하고 멈춰요)');
@@ -745,7 +793,8 @@
         if (r.paused || pauseClicked) {
           // "원본 정리" 버튼은 지울 수 있는 원본이 있을 때만 보여서, 그때만 안내해요
           if (r.job && r.job.deletable) setStatus($('status').textContent + '\n🧹 일시정지 중에는 원본 정리 확인을 하지 않아요. 필요하면 위쪽 "원본 정리"를 눌러 주세요');
-        } else await offerTrash(r.job);
+        } else if (document.visibilityState === 'hidden' && r.job && r.job.deletable) trashOfferLater = true; // 최소화 중이면 큰 창이 보일 때 물어봐요
+        else await offerTrash(r.job);
         // 원본 정리 안내가 위 글자를 덮어써도, 재생 불가 안내는 끝까지 남겨요
         if (r.broken) setStatus($('status').textContent + `\n⚠ 재생할 수 없는 영상 ${num(r.broken)}개는 백업하지 않고 원본을 남겨 뒀어요. 표의 "⚠ 재생 불가" 줄과 로그에서 확인하세요.`);
         await maybeFinish();
@@ -762,6 +811,30 @@
       $('pauseBtn').disabled = true;
       $('pauseBtn').textContent = '⏸ 멈추는 중... (지금 파일까지)';
     };
+
+    // 작은 진행 창의 일시정지: main 이 이미 멈추라고 했어요 → 큰 창 버튼만 "멈추는 중"으로
+    api.onMiniPause(() => {
+      pauseClicked = true;
+      $('pauseBtn').disabled = true;
+      $('pauseBtn').textContent = '⏸ 멈추는 중... (지금 파일까지)';
+    });
+    // 작은 진행 창의 이어서 실행: "다음 N개 실행" 버튼을 누른 것과 같아요
+    //   개수는 작은 창에 적힌 "N개 이어서 실행"과 같게 main 이 보내요 (이상한 값이면 지금 회차 크기)
+    api.onMiniResume((n) => {
+      if (!busy && job && $('nextBtn').style.display !== 'none' && !$('nextBtn').disabled) runBatch(Number.isInteger(n) && n > 0 ? n : batchSize());
+    });
+    // 큰 창이 최소화된 채로 회차가 끝나면 원본 확인 질문(confirm)을 바로 띄우지 않아요
+    //   보이지 않는 질문 창이 화면을 붙잡아, 작은 진행 창의 "이어서 실행"까지 듣지 않게 되기 때문이에요
+    //   큰 창이 다시 보일 때 물어봐요 (그 사이 다음 회차를 시작했으면 그 회차 끝에 물어요)
+    //   다음 회차를 시작하려고 공간을 재는 중(starting)이면 묻지 않고 그대로 미뤄 둬요
+    let trashOfferLater = false;
+    async function askTrashLater() {
+      if (!trashOfferLater || busy || starting || !job || document.visibilityState !== 'visible') return;
+      trashOfferLater = false;
+      await offerTrash(job);
+      await maybeFinish();
+    }
+    document.addEventListener('visibilitychange', askTrashLater);
 
     // ---------- 원본 정리 (하드디스크 → 휴지통 / USB·SD·네트워크 → _정리완료원본으로 이동) ----------
     api.onTrashProgress((p) => {
@@ -825,12 +898,29 @@
       const checkText = c && c.trusted ? ` (쓸 때 기록과 같은 결과 파일 ${num(c.trusted)}개 중 표본 ${num(c.sampled)}개를 끝까지 읽어 확인${weakText}${c.sampleFail ? `, 다른 파일 ${num(c.sampleFail)}개 → 전부 다시 확인함` : ', 모두 같음'})` : '';
       setStatus(`🔍 원본 확인 끝: 정리할 수 있는 원본 ${num(info.count)}개${checkText}${skipText}`);
       // 휴지통에 다 담기지 않는 드라이브 (2026-11-15 사용자 결정: 경고 한 줄 대신 고르게)
-      //   휴지통 크기를 넘으면 Windows 가 먼저 넣은 것부터 비워서, 휴지통으로 보내도 대부분은 되살릴 수 없어요
+      //   휴지통 크기를 넘으면 Windows 가 먼저 넣은 것부터 비워요 (이번 원본이 크기보다 작으면 전부터 있던 오래된 파일이 비워져요)
       const over = info.drives.filter((d) => d.method === 'trash' && d.overflow);
-      const capText = (d) => (d.capBytes ? `약 ${fmtBytes(d.capBytes)}` : '일부');
+      //   2026-11-24 고침: 이번 원본이 휴지통 크기보다 작으면 이번 원본은 남고, 휴지통에 전부터 있던 오래된 파일이 비워져요
+      //   (전에는 "마지막에 넣은 48.6GB뿐"이라고만 해서 이번 원본 대부분이 사라지는 것처럼 읽혔어요)
+      const binLoss = (d) => {
+        if (!d.capBytes) return { line: '휴지통 크기를 알 수 없어서 일부만 되살릴 수 있어요', short: '일부만 되살릴 수 있음' };
+        if (d.bytes <= d.capBytes) {
+          const gone = typeof d.binUsed === 'number' ? Math.max(0, d.bytes + d.binUsed - d.capBytes) : 0;
+          const goneText = gone ? `약 ${fmtBytes(gone)}` : '일부';
+          return {
+            line: `이번 원본 ${fmtBytes(d.bytes)}는 휴지통에서 되살릴 수 있어요. 대신 휴지통에 전부터 있던 파일 중 오래된 것 ${goneText}를 Windows 가 자동으로 비워요`,
+            short: `휴지통의 오래된 파일 ${goneText} 비워짐`,
+          };
+        }
+        return {
+          line: `이번 원본 ${fmtBytes(d.bytes)} 중 마지막에 넣은 약 ${fmtBytes(d.capBytes)}만 되살릴 수 있어요. 나머지와 휴지통에 전부터 있던 파일은 Windows 가 자동으로 비워요`,
+          short: `약 ${fmtBytes(d.capBytes)}만 되살릴 수 있음`,
+        };
+      };
+      const lossOf = (d, key) => (over.length > 1 ? `${d.root} ` : '') + binLoss(d)[key];
       const where = info.drives
         .map((d) => {
-          const how = d.method !== 'trash' ? '가져올 폴더\\_정리완료원본 으로 이동' : d.overflow ? '휴지통에 다 안 들어가요 (아래에서 골라요)' : '휴지통으로';
+          const how = d.method !== 'trash' ? '가져올 폴더\\_정리완료원본 으로 이동' : d.overflow ? '휴지통 크기를 넘어요 (아래에서 골라요)' : '휴지통으로';
           return `${d.root} (${d.label}) ${num(d.count)}개 (${fmtBytes(d.bytes)}) → ${how}`;
         })
         .join('\n');
@@ -841,10 +931,10 @@
         msg +=
           `\n\n휴지통이 모자란 드라이브(${over.map((d) => d.root).join(', ')})는 둘 중에서 골라요\n` +
           `- _정리완료원본으로 옮기기: 바로 끝나고 언제든 되돌릴 수 있어요. 디스크 공간은 아직 안 생겨요 (나중에 그 폴더를 직접 지우면 생겨요)\n` +
-          `- 휴지통으로 옮기기: 공간이 생기지만 휴지통에 남는 건 마지막에 넣은 ${over.map(capText).join(', ')}뿐이에요. 나머지는 Windows 가 자동으로 비워서 되살릴 수 없어요`;
+          `- 휴지통으로 옮기기: 디스크 공간이 생겨요. ${over.map((d) => lossOf(d, 'line')).join('. ')}`;
       }
       if (info.warnings.length) msg += '\n\n⚠️ ' + info.warnings.join('\n⚠️ ');
-      const binText = over.length ? `휴지통으로 옮기기 (${over.map(capText).join(', ')}만 되살릴 수 있음)` : '';
+      const binText = over.length ? `휴지통으로 옮기기 (${over.map((d) => lossOf(d, 'short')).join(', ')})` : '';
       const cmp = info.compare && info.compare.total ? info.compare : null;
       if (cmp && cmp.done) msg += `\n- 방금 옮긴 사진의 원본 ${num(cmp.done)}개는 비교 없이 같이 정리해요`;
       const choice = await confirmClean(msg, (kept) => cleanGoText(info, kept), info.sample, binText, cmp);
@@ -884,6 +974,9 @@
         $('cdMsg').textContent = msg;
         cmpState.onChange = () => {
           $('cdGo').textContent = goTextOf(cmpState.kept.size);
+          // 체크만 바꾸는 버튼이라, 이미 그 상태면 눌러도 바뀌는 게 없어요 → 못 누르게 (2026-11-24 사용자: 눌러도 실행이 안 됨)
+          $('cdCmpAllClean').disabled = cmpState.kept.size === 0;
+          $('cdCmpAllKeep').disabled = cmpState.total > 0 && cmpState.kept.size === cmpState.total;
         };
         renderCompare(compare);
         $('cdGoBin').hidden = !binText;
@@ -891,6 +984,7 @@
         renderSample(sample);
         const done = (ok) => {
           d.oncancel = null;
+          closeViewer();
           stopCompareThumbs();
           d.close();
           resolve(ok);
@@ -900,6 +994,7 @@
         $('cdLater').onclick = () => done(false);
         d.oncancel = (e) => {
           e.preventDefault();
+          if (!$('cdViewer').hidden) return closeViewer(); // 크게 보는 중이면 보기만 닫아요
           done(false);
         };
         d.showModal();
@@ -943,8 +1038,9 @@
       if (compare) {
         $('cdCompareTitle').textContent = `🔁 중복 원본 비교 (${num(compare.total)}개)`;
         $('cdCompareInfo').textContent =
-          `백업 폴더에 이미 같은 파일이 있어서 정리되는 원본이에요. 왼쪽이 남고 오른쪽이 정리돼요. 그림을 누르면 크게 열려요\n` +
-          `같은 사진이 아니면 체크를 풀어 주세요. 그 원본은 그대로 두고, 다음 정리 창에서도 묻지 않아요`;
+          `백업 폴더에 이미 같은 파일이 있어서 정리되는 원본이에요. 왼쪽이 남고 오른쪽이 정리돼요. 그림을 누르면 크게 보여요\n` +
+          `같은 사진이 아니면 체크를 풀어 주세요. 그 원본은 그대로 두고, 다음 정리 창에서도 묻지 않아요\n` +
+          `위 두 버튼은 체크만 바꿔요. 실제 정리는 맨 아래 버튼을 눌러야 시작해요`;
         cmpState.observer = new IntersectionObserver(onThumbsVisible, { root: document.querySelector('#cleanDialog .cd-body'), rootMargin: '300px 0px' });
         appendCompareRows(compare.rows);
       }
@@ -1075,41 +1171,109 @@
     $('cdCmpAllKeep').onclick = () => setAllCompare(true);
     $('cdCmpAllClean').onclick = () => setAllCompare(false);
 
+    // 🔍 샘플 크게 보기 (창 안). 그림은 main 이 따로 도는 프로그램에서 만들어 보내요 (영상은 첫 장면, 못 만들면 "Windows 에서 열기"만)
+    const viewer = { list: [], i: 0, seq: 0 };
+    function closeViewer() {
+      viewer.seq++;
+      $('cdViewer').hidden = true;
+    }
+    async function showViewer(i) {
+      const list = viewer.list;
+      if (i < 0 || i >= list.length) return;
+      viewer.i = i;
+      const s = list[i];
+      const mine = ++viewer.seq;
+      $('cvCount').textContent = `${i + 1} / ${list.length}`;
+      $('cvName').textContent = `${s.kind} ${s.name}`;
+      $('cvPrev').disabled = i === 0;
+      $('cvNext').disabled = i === list.length - 1;
+      const stage = $('cvStage');
+      stage.textContent = '그림을 만드는 중이에요';
+      let url = null;
+      try {
+        url = await api.openCleanSample({ view: s.key });
+      } catch (e) {
+        url = null;
+      }
+      if (mine !== viewer.seq) return; // 그 사이 다른 장으로 넘겼거나 닫았어요
+      stage.textContent = '';
+      if (url) {
+        const img = document.createElement('img');
+        img.alt = s.name;
+        img.src = url;
+        stage.appendChild(img);
+        if (/영상/.test(s.kind)) {
+          const t = document.createElement('span');
+          t.textContent = '영상의 첫 장면이에요. 재생은 "Windows 에서 열기"로 해 주세요';
+          stage.appendChild(t);
+        }
+      } else {
+        stage.textContent = '여기서는 크게 볼 수 없는 파일이에요. 위의 "Windows 에서 열기"를 눌러 주세요';
+      }
+    }
+    function openViewer(i) {
+      $('cdViewer').hidden = false;
+      showViewer(i);
+    }
+    $('cvPrev').onclick = () => showViewer(viewer.i - 1);
+    $('cvNext').onclick = () => showViewer(viewer.i + 1);
+    $('cvClose').onclick = closeViewer;
+    $('cvOpen').onclick = async () => {
+      const s = viewer.list[viewer.i];
+      if (!s) return;
+      $('cdSampleErr').textContent = '';
+      try {
+        await api.openCleanSample(s.key);
+      } catch (e) {
+        $('cdSampleErr').textContent = '⚠ ' + cleanErr(e);
+      }
+    };
+    // 크게 보는 동안 키는 여기서만 받아요 (Esc 가 확인 창까지 닫지 않게 먼저 가로채요)
+    document.addEventListener('keydown', (e) => {
+      if ($('cdViewer').hidden) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeViewer();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        showViewer(viewer.i - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        showViewer(viewer.i + 1);
+      }
+    }, true);
+
     // 🔍 샘플 목록 그리기 (종류, 이름, 백업 폴더 안의 위치). 누르면 Windows 기본 프로그램으로 크게 열어요
     //   sample = { items: 뽑은 목록, total: 후보 전체 수 }
     function renderSample(sample) {
       const list = (sample && sample.items) || [];
       const total = (sample && sample.total) || list.length;
       const ul = $('cdSample');
+      closeViewer();
+      viewer.list = list;
       ul.textContent = '';
       $('cdSampleErr').textContent = '';
       for (const s of list) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'cd-item';
-        b.title = '크게 열기';
+        b.title = '크게 보기';
         for (const [cls, text] of [['cd-kind', s.kind], ['cd-name', s.name], ['cd-folder', s.folder]]) {
           const span = document.createElement('span');
           span.className = cls;
           span.textContent = text;
           b.appendChild(span);
         }
-        b.onclick = async () => {
-          $('cdSampleErr').textContent = '';
-          try {
-            await api.openCleanSample(s.key);
-          } catch (e) {
-            $('cdSampleErr').textContent = '⚠ ' + cleanErr(e);
-          }
-        };
+        b.onclick = () => openViewer(list.indexOf(s));
         const li = document.createElement('li');
         li.appendChild(b);
         ul.appendChild(li);
       }
       const more = total > list.length; // 보여 준 것보다 후보가 많을 때만 다시 뽑을 뜻이 있어요
       $('cdSampleInfo').textContent = more
-        ? `백업 폴더에 남을 결과 파일 ${num(total)}개 중 무작위 ${list.length}개예요 (종류별로 골고루). 누르면 크게 열려요`
-        : `백업 폴더에 남을 결과 파일 ${list.length}개를 모두 보여 줘요. 누르면 크게 열려요`;
+        ? `백업 폴더에 남을 결과 파일 ${num(total)}개 중 무작위 ${list.length}개예요 (종류별로 골고루). 누르면 크게 보여요`
+        : `백업 폴더에 남을 결과 파일 ${list.length}개를 모두 보여 줘요. 누르면 크게 보여요`;
       $('cdResample').disabled = !more; // 후보가 10개 이하면 다시 뽑아도 같은 파일이에요
     }
     $('cdResample').onclick = async () => {
@@ -1142,12 +1306,14 @@
 
     $('finishBtn').onclick = async () => {
       // 아직 세는 중(null)이면 남은 원본이 있을 수 있어서 똑같이 물어봐요
-      if (job.deletable !== 0 && !confirm(job.deletable == null ? '지우지 않은 원본이 있을 수 있어요 (아직 세는 중). 원본은 그대로 두고 작업을 끝낼까요?' : '지우지 않은 원본이 있어요. 원본은 그대로 두고 작업을 끝낼까요?')) return;
+      const src = sourceName(job.source);
+      const left = job.deletable == null ? '정리하지 않은 원본이 있을 수 있어요 (아직 세는 중)' : `정리하지 않은 원본 ${num(job.deletable)}개가 ${src}에 그대로 남아요`;
+      if (job.deletable !== 0 && !confirm(`이 가져오기를 마칠까요?\n\n${left}.\n마치면 이 원본들은 정리 목록에서 빠져요. 원본 파일은 지우지도 옮기지도 않아요`)) return;
       const last = job.stats;
       await api.closeJob('done');
       setJob(null);
       renderJobChips(last, 'finish');
-      setStatus('✅ 작업을 끝냈어요');
+      setStatus('✅ 가져오기를 마쳤어요 (원본은 그대로 있어요)');
     };
     $('cancelBtn').onclick = async () => {
       if (!confirm('남은 작업을 취소할까요?\n(이미 완료된 파일과 원본은 그대로 있어요)')) return;

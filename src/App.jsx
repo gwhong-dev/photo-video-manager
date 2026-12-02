@@ -13,6 +13,7 @@
 //   지도에서 마지막으로 고른 곳(lastPin)은 다음에 지도 창을 열 때의 처음 위치예요. 프로그램을 끄면 사라져요
 //   태그 (단계 5): 우클릭 메뉴나 오른쪽 패널 -> 태그 창(TagDialog) -> 붙이기·떼기 -> 같은 되돌리기 줄
 //   태그 화면(TagsView)에서 태그를 누르면 갤러리 화면으로 가서 그 태그의 사진만 보여요
+//   거르지 않은 갤러리 위에는 "몇 년 전 오늘" 띠(MemoriesBand)를 보여 주고, 누르면 격자가 그 날짜로 가요 (jump)
 //   가져오기 전 거르기 (2026-11-18, state.screening): 가져올 폴더를 비슷한 사진 화면으로 열어요. 쓸 수 있는 건 비슷한 사진 · 갤러리 격자 ·
 //   휴지통으로 옮기기뿐이에요 (날짜 · 위치 · 태그 · 지도 · 정리는 main 도 막아요). 맨 위 띠의 "거르기 끝내고 가져오기로"로 가져오기 화면으로
 
@@ -32,6 +33,7 @@ import TagManageDialog from './components/TagManageDialog.jsx';
 import TagsView from './components/TagsView.jsx';
 import MapView from './components/MapView.jsx';
 import MapPanel from './components/MapPanel.jsx';
+import MemoriesBand from './components/MemoriesBand.jsx';
 import CleanView from './components/CleanView.jsx';
 import CleanPanel from './components/CleanPanel.jsx';
 import Toolbar from './components/Toolbar.jsx';
@@ -39,13 +41,18 @@ import UndoBar from './components/UndoBar.jsx';
 import FillBanner from './components/FillBanner.jsx';
 import FillDialog from './components/FillDialog.jsx';
 import TrashDialog from './components/TrashDialog.jsx';
+import TagWriteBanner from './components/TagWriteBanner.jsx';
+import TagWriteDialog from './components/TagWriteDialog.jsx';
+import MeaningBar, { useMeaning } from './components/MeaningBar.jsx';
+import { meaningEmptyText } from './meaning-view.mjs';
 import { deleteKeyOpens } from './trash-view.mjs';
+import { isPlainGallery } from './memories.mjs';
 import { formatCount, needsManyCheck, undoneText } from './format.mjs';
 import { alreadyText, noKeyText, quickTags, tagKeyAction, tagOfKey } from './tag-keys.mjs';
 import { EMPTY_SELECTION, filterScope, needsWholeList, nextSelection, selectionForMenu, selectionOf, viewMatches } from './selection.mjs';
 import { pickTable, remainingAfter, selectionPick } from './pick-view.mjs';
 
-const START_FILTER = { tab: 'all', sort: 'newest', query: '', tag: null, area: null }; // area: 지도에서 고른 곳 { rects, year }
+const START_FILTER = { tab: 'all', sort: 'newest', query: '', tag: null, area: null, meaning: false }; // area: 지도에서 고른 곳 { rects, year }, meaning: 뜻으로 찾기(⑤)
 const SEARCH_DELAY_MS = 200; // 입력을 멈추고 이 시간이 지나면 검색
 const REFRESH_GAP_MS = 500; // 목록 갱신 알림은 이 간격에 한 번만 받아들여요
 const MISSING_FILTER = { ...START_FILTER, info: 'noLocation' }; // 정보 없는 사진 화면을 처음 열 때
@@ -82,6 +89,7 @@ export default function App() {
   const [searchText, setSearchText] = useState('');
   const [view, setView] = useState(null); // { key, filter, days, gen } 지금 보이는 날짜 목록
   const [daysError, setDaysError] = useState('');
+  const [jump, setJump] = useState(null); // 격자가 보여 줄 날짜 { day, seq }. seq 가 오를 때마다 한 번 스크롤해요
   const [gen, setGen] = useState(0); // 목록이 갱신될 때마다 올라가요
   const [screen, setScreen] = useState('gallery'); // 'gallery' | 'missing' | 'similar' | 'tags' | 'map' | 'clean' (같은 창 안의 화면 전환)
   const [cleanPick, setCleanPick] = useState(null); // 정리 화면에서 고른 기록
@@ -101,6 +109,8 @@ export default function App() {
   const [justApplied, setJustApplied] = useState(null); // 방금 넣은 묶음 { batchId }. 넣은 직후 알림 줄을 보여 줘요
   const [undoing, setUndoing] = useState(false);
   const [fillOpen, setFillOpen] = useState(false); // 날짜 없음 채우기 창
+  const [tagInfo, setTagInfo] = useState(null); // 파일에 쓰지 않은 태그 (31 ②) gallery:tag-write-info 결과
+  const [tagWriteOpen, setTagWriteOpen] = useState(false); // 태그를 파일에 쓰기 창
   const [trashIds, setTrashIds] = useState(null); // 휴지통으로 옮기기 확인 창에 담은 사진 번호 (열 때의 선택 그대로, 2026-11-16)
   const [fillUndoing, setFillUndoing] = useState(false);
   const [syncing, setSyncing] = useState(false); // 넣은 직후 새 상태(마지막 묶음)를 받아오는 중. 그동안 되돌리기 버튼을 꺼요
@@ -128,6 +138,11 @@ export default function App() {
       scanningRef.current = !!(s.scan && s.scan.scanning);
       setState(s);
       setLoadError('');
+      // 파일에 쓰지 않은 태그 장수 (띠). 닫기 창에서 "지금 쓰기"를 골랐으면(ask) 쓰기 창을 열어요
+      api.tagWriteInfo().then((t) => {
+        setTagInfo(t);
+        if (t && t.ask) setTagWriteOpen(true);
+      }, () => {});
     } catch (e) {
       setLoadError(errorText(e));
     }
@@ -153,6 +168,7 @@ export default function App() {
     refresh();
     let offScan = () => {};
     let offChanged = () => {};
+    let offAsk = () => {};
     try {
       offScan = api.onScanProgress((scan) => {
         setState((s) => (s ? { ...s, scan } : s));
@@ -161,11 +177,13 @@ export default function App() {
         scanningRef.current = !!scan.scanning;
       });
       offChanged = api.onLibraryChanged(notifyChanged);
+      offAsk = api.onTagWriteAsk(() => setTagWriteOpen(true)); // 창을 닫을 때 "지금 쓰기"를 고르면
     } catch (e) { /* electron 밖이면 알림 없이 보여 줘요 */ }
     const t = throttle.current;
     return () => {
       offScan();
       offChanged();
+      offAsk();
       if (t.timer) {
         clearTimeout(t.timer);
         t.timer = null;
@@ -223,6 +241,10 @@ export default function App() {
     );
   }, [hasList, filterKey, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---------- 뜻으로 찾기 (⑤): 갤러리 · 정보 없는 사진 화면에서 켰을 때만 상태를 받아요 ----------
+  const meaningOn = hasList && filter.meaning && (screen === 'gallery' || screen === 'missing') && !suggestOpen;
+  const meaning = useMeaning(meaningOn, filter.query, gen, useCallback(() => setGen((g) => g + 1), []));
+
   // ---------- 버튼들 ----------
   const openImport = async () => {
     setNotice('');
@@ -262,7 +284,7 @@ export default function App() {
     setSuggestOpen(false);
     setSimilarFocus(null);
     setScreen(next);
-    setFilter({ ...(next === 'missing' ? MISSING_FILTER : START_FILTER), sort: filter.sort, query: filter.query });
+    setFilter({ ...(next === 'missing' ? MISSING_FILTER : START_FILTER), sort: filter.sort, query: filter.query, meaning: filter.meaning });
   };
 
   // 태그 화면에서 태그를 누르면: 갤러리 화면으로 가서 그 태그만 (검색어는 지워서 그 태그의 사진이 다 보이게)
@@ -548,7 +570,7 @@ export default function App() {
   //   번호를 받는 사이 화면 · 필터가 바뀌었거나 다른 창이 열렸으면 열지 않아요. 받는 중에 또 눌러도 한 번만
   const dayTrashBusy = useRef(false);
   const openWindowsRef = useRef(false);
-  openWindowsRef.current = !!(dialog || fillOpen || trashIds || tagEdit);
+  openWindowsRef.current = !!(dialog || fillOpen || trashIds || tagEdit || tagWriteOpen);
   const trashDay = async (day) => {
     setCellMenuAt(null);
     if (!viewCurrent || !trashScreen || suggestOpen || openWindowsRef.current || dayTrashBusy.current) return;
@@ -578,7 +600,7 @@ export default function App() {
   // Delete 키로 확인 창 열기 (글 쓰는 칸 · 다른 창이 열려 있으면 안 열어요)
   useEffect(() => {
     const onKey = (e) => {
-      const open = !!(dialog || fillOpen || trashIds || cellMenuAt || tagEdit);
+      const open = !!(dialog || fillOpen || trashIds || cellMenuAt || tagEdit || tagWriteOpen);
       if (!deleteKeyOpens(e.key, document.activeElement, open)) return;
       if (!trashScreen || suggestOpen || selection.ids.size === 0) return;
       e.preventDefault();
@@ -590,7 +612,7 @@ export default function App() {
   // 태그 단축키: T = 붙이기 창, 숫자 1~9 = 정한 태그 바로 붙이기 (Delete 와 같은 화면 · 같은 조건, 글 쓰는 칸에서는 안 돼요)
   useEffect(() => {
     const onKey = (e) => {
-      const open = !!(dialog || fillOpen || trashIds || cellMenuAt || tagEdit);
+      const open = !!(dialog || fillOpen || trashIds || cellMenuAt || tagEdit || tagWriteOpen);
       const act = tagKeyAction(e, document.activeElement, open);
       if (!act) return;
       if (!showTools || !trashScreen || suggestOpen || screening || selection.ids.size === 0) return; // 거르기 중에는 태그를 붙이지 않아요
@@ -710,6 +732,12 @@ export default function App() {
   } else if (view && view.days.length === 0 && view.filter.info && !view.filter.query && !view.filter.tag && EMPTY_INFO_TEXT[view.filter.info]) {
     const [title, text] = EMPTY_INFO_TEXT[view.filter.info];
     center = <EmptyState title={title}>{text}</EmptyState>;
+  } else if (view && view.days.length === 0 && view.filter.meaning && view.filter.query.trim()) {
+    center = (
+      <EmptyState title="뜻으로 찾은 사진이 없어요" action={<button type="button" onClick={clearSearch}>검색어 지우기</button>}>
+        {meaningEmptyText(meaning.ai, meaning.m)}
+      </EmptyState>
+    );
   } else if (view && view.days.length === 0) {
     const searching = !!view.filter.query;
     center = (
@@ -723,13 +751,15 @@ export default function App() {
       </EmptyState>
     );
   } else if (view) {
-    center = <DayGrid view={view} selection={selection} onCellClick={onCellClick} onCellMenu={onCellMenu} onSelectDay={selectDay}
+    center = <DayGrid view={view} jump={jump} selection={selection} onCellClick={onCellClick} onCellMenu={onCellMenu} onSelectDay={selectDay}
       onTrashDay={trashScreen && !suggestOpen ? trashDay : undefined} />;
   } else {
     center = null; // 날짜 목록을 받는 중
   }
 
   const showTools = !!(state && state.root && !state.dbError && state.total > 0);
+  // 몇 년 전 오늘 띠: 거르지 않은 갤러리에서만 (화면에 있는 목록도 거르지 않은 것이어야 전체 사진 기준이에요)
+  const showMemories = showTools && screen === 'gallery' && !screening && !!view && isPlainGallery(view.filter, '') && isPlainGallery(filter, searchText);
   // 되돌리기 줄: "내가 넣은 정보" 탭에서는 위쪽에 늘, 그 밖에서는 넣은 직후에만 (같은 줄이 두 번 보이지 않게)
   const lastBatch = (state && state.lastBatch) || null;
   const manualTab = screen === 'missing' && filter.info === 'manual' && !suggestOpen;
@@ -784,6 +814,8 @@ export default function App() {
             onSort={(sort) => setField({ sort })}
             onSelectAll={selectAll}
             selectingAll={selectingAll || !viewCurrent}
+            meaning={filter.meaning}
+            onMeaning={(on) => setField({ meaning: on })}
           />
         )}
         {showTools && screen === 'gallery' && filter.area && (
@@ -793,6 +825,7 @@ export default function App() {
             <button type="button" onClick={clearFilters}>전체 사진 보기</button>
           </div>
         )}
+        {meaningOn && <MeaningBar ai={meaning.ai} m={meaning.m} setAi={meaning.setAi} onNotice={setNotice} />}
         {showTopUndo && <UndoBar batch={lastBatch} variant="top" busy={undoing} disabled={syncing} onUndo={() => undo(lastBatch.id)} />}
         <ScanBanner
           state={state}
@@ -805,7 +838,11 @@ export default function App() {
         {showTools && screen === 'missing' && filter.info === 'noDate' && !suggestOpen && (state.noDate > 0 || !!state.lastFill) && (
           <FillBanner noDate={state.noDate} lastFill={state.lastFill || null} busy={fillUndoing} disabled={syncing} onOpen={() => setFillOpen(true)} onUndo={undoFill} />
         )}
+        {showTools && (screen === 'gallery' || screen === 'tags') && !suggestOpen && !screening && (
+          <TagWriteBanner info={tagInfo} disabled={syncing} onOpen={() => setTagWriteOpen(true)} />
+        )}
         {showAfterUndo && <UndoBar batch={lastBatch} variant="after" busy={undoing} disabled={syncing} onUndo={() => undo(lastBatch.id)} onDismiss={() => setJustApplied(null)} name={justApplied.name} />}
+        {showMemories && <MemoriesBand view={view} onPick={(day) => setJump((j) => ({ day, seq: (j ? j.seq : 0) + 1 }))} />}
         <div className="center">{center}</div>
       </main>
       {showTools && screen === 'map' && <MapPanel picked={mapPick} located={mapLocated} top={mapTop} onShowArea={showArea} onGoto={(t) => setMapGoto((g) => ({ key: t.key, seq: (g ? g.seq : 0) + 1 }))} />}
@@ -851,6 +888,7 @@ export default function App() {
         />
       )}
       {tagEdit && <TagManageDialog mode={tagEdit.mode} tag={tagEdit.tag} onClose={() => setTagEdit(null)} onDone={onTagManaged} />}
+      {tagWriteOpen && <TagWriteDialog onClose={() => setTagWriteOpen(false)} onDone={() => { setGen((g) => g + 1); refresh(); }} />}
       {fillOpen && <FillDialog onClose={() => setFillOpen(false)} onDone={onFillDone} />}
       {trashIds && <TrashDialog ids={trashIds} onClose={() => setTrashIds(null)} onDone={onTrashDone} />}
       {dialog && (dialog.mode === 'tagAdd' || dialog.mode === 'tagRemove') && <TagDialog mode={dialog.mode} ids={dialog.ids} initialName={dialog.name || ''} onClose={() => setDialog(null)} onApplied={onApplied} />}

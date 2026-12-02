@@ -187,6 +187,7 @@ const items = [
           row({ root: 'R2', path: 'R2/x.jpg', name: 'x.jpg' }),
         ]);
         db.setMissing(['R1/gone.jpg'], 1);
+        // 할 일 순서는 최근 촬영일부터, 같은 날이면 큰 번호(나중에 넣은 사진)부터 (나중에 할 일 15번)
         const jobs1 = db.hashJobs('R1', 10).map((f) => f.name);
         const p0 = db.hashProgress('R1');
         const a = db.hashJobs('R1', 10).find((f) => f.name === 'a.jpg');
@@ -203,11 +204,11 @@ const items = [
         const rows1 = db.similarRows('R1');
         out.push(sub(
           '36e 할 일은 이 폴더의 보이는 사진만 (영상, 사라진 것, 다른 폴더 빼고), 지문을 넣거나 실패로 적으면 빠짐',
-          JSON.stringify(jobs1) === JSON.stringify(['a.jpg', 'b.jpg']) && jobs2.length === 0 && p0.total === 2 && p0.done === 0 && p1.done === 2,
+          JSON.stringify(jobs1) === JSON.stringify(['b.jpg', 'a.jpg']) && jobs2.length === 0 && p0.total === 2 && p0.done === 0 && p1.done === 2,
           JSON.stringify([jobs1, jobs2, p0, p1]),
         ));
         out.push(sub('36e 지문만 있으면 흐림 점수만 할 일로 남고 진행은 0 (둘 다 있어야 끝)',
-          JSON.stringify(half) === JSON.stringify(['a.jpg:b', 'b.jpg:b']) && pHalf.done === 0, JSON.stringify([half, pHalf])));
+          JSON.stringify(half) === JSON.stringify(['b.jpg:b', 'a.jpg:b']) && pHalf.done === 0, JSON.stringify([half, pHalf])));
         out.push(sub(
           '36e 묶기용 줄: 지문, 흐림 점수, 크기, 찍은 시각 (실패는 null)',
           rows1.length === 2 && rows1[0].dhash === '0f0f0f0f33333333' && rows1[0].blur === 0.31 && rows1[0].width === 400 && rows1[1].dhash === null && rows1[1].blur === null && typeof rows1[0].takenAt === 'string',
@@ -221,9 +222,9 @@ const items = [
         // 뒤에서 미리 계산(readyOnly)은 썸네일이 있는 사진만
         db.setThumbState(job3.id, 'ready');
         db.upsertFiles([row({ root: 'R1', path: 'R1/c.jpg', name: 'c.jpg' })]);
-        const ready = db.hashJobs('R1', 10, 0, { readyOnly: true }).map((f) => f.name);
+        const ready = db.hashJobs('R1', 10, null, { readyOnly: true }).map((f) => f.name);
         const all = db.hashJobs('R1', 10).map((f) => f.name);
-        out.push(sub('36e 뒤에서 미리 계산할 때는 썸네일이 있는 사진만 (없는 것은 화면을 열 때)', JSON.stringify(ready) === '["a.jpg"]' && JSON.stringify(all) === '["a.jpg","c.jpg"]', JSON.stringify([ready, all])));
+        out.push(sub('36e 뒤에서 미리 계산할 때는 썸네일이 있는 사진만 (없는 것은 화면을 열 때)', JSON.stringify(ready) === '["a.jpg"]' && JSON.stringify(all) === '["c.jpg","a.jpg"]', JSON.stringify([ready, all])));
         // 실패한 썸네일 다시 만들기를 하면 흐림 점수 "없음"도 지워져요
         db.resetFailedThumbs('R1');
         const bAgain = db.hashJobs('R1', 10).find((f) => f.name === 'b.jpg');
@@ -296,7 +297,7 @@ const items = [
           db.hashJobs('R1', 10).map((f) => f.name).sort().join() === 'broken.jpg,unplugged.jpg'));
       });
 
-      // 36g 검증 지적: 할 일 조회가 사진 수의 제곱으로 느려졌음 → 번호 순서로 앞으로만, 그림 읽기 실패는 없음으로 적지 않음
+      // 36g 검증 지적: 할 일 조회가 사진 수의 제곱으로 느려졌음 → 한 회차 안에서 앞으로만 (최근 촬영일부터), 그림 읽기 실패는 없음으로 적지 않음
       await withDb(env, 'similar-hasher-scale', async (db) => {
         const N = 3000;
         const many = [];
@@ -304,8 +305,8 @@ const items = [
         db.upsertFiles(many);
         const realJobs = db.hashJobs.bind(db);
         let fetched = 0;
-        db.hashJobs = (root, limit, afterId, o) => {
-          const r = realJobs(root, limit, afterId, o);
+        db.hashJobs = (root, limit, after, o) => {
+          const r = realJobs(root, limit, after, o);
           fetched += r.length;
           return r;
         };
@@ -327,7 +328,36 @@ const items = [
         out.push(sub('36g 3천 장: 할 일 조회는 사진 수만큼만 읽음, 못 얻은 것과 그림 읽기 실패는 비워 둠 (다음에 다시)',
           fetched === N && r.made === N - 300 - 1 && r.skipped === 301 && r.failed === 0 && left.length === 301 && left.includes(7),
           `${ms}ms, 읽은 줄 ${fetched}, ${JSON.stringify(r)}`));
-        out.push(sub('36g 이 번호 다음부터 할 일 (afterId)', db.hashJobs('R1', 2, 7).map((f) => f.id).join() === '10,20'));
+        // 3천 장 모두 같은 날이라 같은 날 안에서는 큰 번호부터: 남은 것은 3000, 2990, … 20, 10, 7
+        out.push(sub('36g 지난 묶음의 마지막 자리 다음부터 할 일 (after)', db.hashJobs('R1', 2, { day: '2026-10-25', id: 21 }).map((f) => f.id).join() === '20,10'));
+      });
+
+      // 36g-2 나중에 할 일 15번: 미리 계산은 목록 맨 위(최근 촬영일)부터, 날짜 없는 사진은 맨 뒤 (목록 순서와 같게)
+      //   묶음 크기가 달라도(2 · 3 · 4장) 빠지거나 두 번 나오는 사진 없이 같은 순서. 날짜 있는 것과 없는 것 사이를 넘어가도 이어짐
+      await withDb(env, 'similar-jobs-recent-first', async (db) => {
+        const days = ['2026-01-01', '2026-03-01', null, '2026-03-01', null, '2025-12-31'];
+        db.upsertFiles(days.map((d, i) => row({ root: 'R1', path: `R1/${i + 1}.jpg`, name: `${i + 1}.jpg`, takenDay: d, takenAt: d ? `${d}T10:00:00` : null })));
+        const idOf = new Map(db.hashJobs('R1', 10).map((f) => [f.name, f.id]));
+        const want = ['4.jpg', '2.jpg', '1.jpg', '6.jpg', '5.jpg', '3.jpg'].map((n) => idOf.get(n)).join();
+        const walk = (size, fn) => {
+          const seen = [];
+          let after = null;
+          for (let k = 0; k < 20; k++) {
+            const jobs = fn(size, after);
+            if (!jobs.length) break;
+            seen.push(...jobs.map((f) => f.id));
+            after = db.jobCursor(jobs);
+          }
+          return seen.join();
+        };
+        const h2 = walk(2, (n, a) => db.hashJobs('R1', n, a));
+        const h3 = walk(3, (n, a) => db.hashJobs('R1', n, a));
+        const e2 = walk(2, (n, a) => db.embedJobs('R1', n, a, 'm1'));
+        const e4 = walk(4, (n, a) => db.embedJobs('R1', n, a, 'm1'));
+        out.push(sub('36g-2 지문 · 특징값 미리 계산은 최근 촬영일부터, 날짜 없는 사진은 맨 뒤 (묶음 크기 2 · 3 · 4 모두 같은 순서)',
+          h2 === want && h3 === want && e2 === want && e4 === want, `기대 ${want} / 지문 ${h2} · ${h3} / 특징값 ${e2} · ${e4}`));
+        out.push(sub('36g-2 날짜 없는 사진 자리 다음은 그보다 작은 번호의 날짜 없는 사진만',
+          db.hashJobs('R1', 10, { day: null, id: idOf.get('5.jpg') }).map((f) => f.id).join() === String(idOf.get('3.jpg'))));
       });
 
       // 36h 검증 지적: 연속 촬영 사이에 낀 다른 한 장이 묶음을 끊지 않음 (3초 안 앞 사진들과 비교), 모양 거리 설정이 6보다 크면 오류
@@ -424,6 +454,19 @@ const items = [
         out.push(sub('36n 흐림 점수가 없는 사진보다 정보가 다 있는 사진을 추천', info.keep.id === 2, JSON.stringify({ id: info.keep.id, reason: info.reason })));
         const allBlur = S.pickBest([q(1, { blur: 0.7 }), q(2, { blur: 0.6, size: 2000 })]);
         out.push(sub('36n 모두 흐리면 흐림으로 빼지 않고 다음 기준으로', allBlur.keep.id === 2 && !allBlur.reason.includes('빼고'), JSON.stringify({ id: allBlur.keep.id, reason: allBlur.reason })));
+        // 2026-11-30 Top 5 ③: 2장 묶음에서도 노출이 벗어난 쪽을 뒤로 (가운데 값으로는 둘을 못 가름)
+        const dark2 = S.pickBest([q(1, { light: 0.2, size: 9999 }), q(2, { light: 0.55 })]);
+        const bright2 = S.pickBest([q(1, { light: 0.95, size: 9999 }), q(2, { light: 0.5 })]);
+        out.push(sub('36n 2장 묶음: 너무 어두운 쪽 · 너무 밝은 쪽을 빼고 고름 (파일이 커도)',
+          dark2.keep.id === 2 && dark2.reason === '노출이 알맞은 사진' && bright2.keep.id === 2 && bright2.reason === '노출이 알맞은 사진',
+          JSON.stringify({ dark2: [dark2.keep.id, dark2.reason], bright2: [bright2.keep.id, bright2.reason] })));
+        const nearSize = S.pickBest([q(1, { width: 4032, height: 3024, blur: 0.45, size: 9999 }), q(2, { width: 4000, height: 3000, blur: 0.30 })]);
+        out.push(sub('36n 크기 차이가 10% 안이면 크기로 정하지 않고 더 선명한 쪽 ("가장 선명한 사진")',
+          nearSize.keep.id === 2 && nearSize.reason === '가장 선명한 사진', JSON.stringify({ id: nearSize.keep.id, reason: nearSize.reason })));
+        const qa = S.qualityOf([q(1, { light: 0.05, width: 1000, height: 1000 }), q(2, { light: 0.5, width: 4000, height: 3000 }), q(3, { light: 0.98, width: 4000, height: 3000 }), q(4, { light: null, width: 0, height: 0 })]);
+        const qv = [1, 2, 3, 4].map((id) => `${qa.get(id).exposure}/${qa.get(id).small}`).join();
+        out.push(sub('36n 사진 칸 표시: 너무 어두움 · 너무 밝음 · 가장 큰 사진의 절반보다 작으면 작은 사진, 값이 없으면 표시 없음',
+          qv === 'dark/true,null/false,bright/false,null/false', qv));
         // 6만 장 중 절반이 이어 찍기여도 빠르게
         const many = [];
         let t = Date.UTC(2020, 0, 1) / 1000;
@@ -548,7 +591,12 @@ const items = [
       const base = path.join(env.tmp, 'similar-discard');
       fs.mkdirSync(base, { recursive: true });
 
-      // 37a 표시: 처음엔 keepId만 남김, 바꾸기, 마지막 남김은 못 버림, 모두 남기기, 버릴 번호, 사라진 사진의 기록 지우기
+      // 37q 사진 칸 표시 글자 (2026-11-30 Top 5 ③)
+      out.push(sub('37q 흐림 · 너무 어두움 · 너무 밝음 · 작은 사진 표시 글자',
+        V.qualityFlags({ blurry: true, exposure: 'dark', small: true }).join() === '흐림,너무 어두움,작은 사진'
+          && V.qualityFlags({ exposure: 'bright' }).join() === '너무 밝음' && V.qualityFlags({}).length === 0 && V.qualityFlags(null).length === 0));
+
+      // 37a 표시: 처음엔 keepId만 남김, 바꾸기, 마지막 남김도 버림으로 바꿀 수 있음(2026-11-24), 모두 남기기 · 모두 버리기, 버릴 번호, 사라진 사진의 기록 지우기
       {
         const g = { ids: [1, 2, 3], keepId: 2 };
         const g2 = { ids: [7, 8], keepId: 8 };
@@ -558,18 +606,36 @@ const items = [
         o = t1.overrides;
         const t2 = V.toggleMark(g, 2, o); // 2 남김 → 버림 (1이 남아 있어 됨)
         o = t2.overrides;
-        const t3 = V.toggleMark(g, 1, o); // 1이 마지막 남김 → 거절
-        out.push(sub('37a 처음엔 가장 큰 사진만 남김, 바꿀 수 있고, 마지막 남김은 버림으로 못 바꿈',
-          first === 'discard,keep,discard' && !t1.refused && !t2.refused && t3.refused && V.markOf(g, 1, t3.overrides) === 'keep',
+        const t3 = V.toggleMark(g, 1, o); // 1이 마지막 남김 → 이제 버림으로 바뀜 (2026-11-24 사용자 요청)
+        out.push(sub('37a 처음엔 가장 큰 사진만 남김, 바꿀 수 있고, 마지막 남김도 버림으로 바꿀 수 있음',
+          first === 'discard,keep,discard' && !t1.refused && !t2.refused && !t3.refused && V.markOf(g, 1, t3.overrides) === 'discard'
+            && [1, 2, 3].every((x) => V.markOf(g, x, t3.overrides) === 'discard'),
           JSON.stringify([first, [...o]])));
         const all = V.keepAll(g, new Map());
         out.push(sub('37a 이 묶음은 모두 남기기', [1, 2, 3].every((id) => V.markOf(g, id, all) === 'keep')));
+        const gone = V.discardAll(g, V.pinMarks([g, g2], new Map()));
+        out.push(sub('37a 이 묶음 모두 버리기: 이 묶음만 사용자가 고른 버림, 버릴 번호 · 모두 버리는 번호(whole)에 들어감, 다른 묶음은 그대로',
+          [1, 2, 3].every((x) => gone.get(x) === 'discard') && gone.get(8) === 'auto-keep'
+            && JSON.stringify(V.discardIds([g, g2], gone)) === '[1,2,3,7]' && JSON.stringify(V.wholeIds([g, g2], gone)) === '[1,2,3]'
+            && JSON.stringify(V.keptAfterDiscard([g], gone)) === '[]',
+          JSON.stringify([...gone])));
         const pinned = V.pinMarks([g, g2], new Map());
-        out.push(sub('37a 버릴 번호: 보인 묶음의 고정된 버림만, 전부 버림인 묶음은 뺌',
+        const autoAll = new Map([[7, 'auto-discard'], [8, 'auto-discard']]); // 처음 표시만으로 모두 버림 (다시 묶이며 생길 수 있음)
+        const mixAll = new Map([[7, 'discard'], [8, 'auto-discard']]); // 하나만 사용자가 고름
+        out.push(sub('37a 버릴 번호: 보인 묶음의 고정된 버림만, 전부 버림인 묶음은 사용자가 모두 고른 경우만 넣음',
           JSON.stringify(V.discardIds([g, g2], pinned)) === JSON.stringify([1, 3, 7])
-            && JSON.stringify(V.discardIds([g2], new Map([[7, 'discard'], [8, 'discard']]))) === '[]'
+            && JSON.stringify(V.discardIds([g2], autoAll)) === '[]' && JSON.stringify(V.wholeIds([g2], autoAll)) === '[]'
+            && JSON.stringify(V.discardIds([g2], mixAll)) === '[]' && JSON.stringify(V.wholeIds([g2], mixAll)) === '[]'
+            && JSON.stringify(V.discardIds([g2], new Map([[7, 'discard'], [8, 'discard']]))) === '[7,8]'
             && V.pinMarks([g, g2], pinned) === pinned,
           JSON.stringify([...pinned])));
+        // #144 검증 ⚠️4: 처음 표시(자동 버림)가 섞인 묶음에서 마지막 남김을 버림으로 바꾸면 묶음이 조용히 빠졌음
+        const lastOff = V.toggleMark(g, 2, pinned).overrides; // 2 = 처음 표시의 유일한 남김
+        const viaSet = V.setMark(g, 2, 'discard', pinned).overrides; // 비교 창 ↑ 버림도 같은 길
+        out.push(sub('37a 자동 버림이 섞인 묶음에서 마지막 남김을 버림으로 → 묶음 전체가 사용자가 고른 버림(버릴 번호 · whole 에 모두)',
+          [lastOff, viaSet].every((m) => JSON.stringify(V.discardIds([g], m)) === '[1,2,3]' && JSON.stringify(V.wholeIds([g], m)) === '[1,2,3]')
+            && lastOff.get(8) === 'auto-keep',
+          JSON.stringify([...lastOff])));
         // 검증 지적: 화면에 30개만 보이는데 안 본 묶음의 사진도 버림에 들어갔음
         out.push(sub('37a 아직 화면에 안 보인 묶음의 사진은 버리지 않음',
           JSON.stringify(V.discardIds([g, g2], V.pinMarks([g], new Map()))) === JSON.stringify([1, 3])
@@ -610,16 +676,19 @@ const items = [
           JSON.stringify([...pinnedS])));
       }
 
-      // 37i 묶음별로 먼저 옮기기 (2026-11-16 사용자 요청): 이 묶음의 고정된 버림만, 전부 버림이면 빈 목록
+      // 37i 묶음별로 먼저 옮기기 (2026-11-16 사용자 요청): 이 묶음의 고정된 버림만, 처음 표시만으로 전부 버림이면 빈 목록
       {
         const g = { ids: [1, 2, 3], keepId: 1, softIds: [], keptIds: [] };
         const pinned = V.pinMarks([g], new Map());
         const other = { ids: [8, 9], keepId: 8, softIds: [], keptIds: [] };
         const both = V.pinMarks([other], pinned);
         const all = new Map([[1, 'discard'], [2, 'discard'], [3, 'discard']]);
-        out.push(sub('37i 이 묶음만: 이 묶음의 버림 번호만 (다른 묶음 빼고), 모두 버림이면 빈 목록, 버튼 문구',
-          JSON.stringify(V.groupDiscardIds(g, both)) === '[2,3]' && JSON.stringify(V.groupDiscardIds(g, all)) === '[]'
-            && V.groupReviewLabel(2) === '이 묶음에서 버릴 2장 옮기기' && V.groupReviewLabel(0) === '',
+        const autoAll = new Map([[1, 'auto-discard'], [2, 'auto-discard'], [3, 'auto-discard']]);
+        out.push(sub('37i 이 묶음만: 이 묶음의 버림 번호만 (다른 묶음 빼고), 처음 표시만으로 모두 버림이면 빈 목록, 사용자가 모두 고르면 전부, 버튼 문구',
+          JSON.stringify(V.groupDiscardIds(g, both)) === '[2,3]' && JSON.stringify(V.groupDiscardIds(g, autoAll)) === '[]'
+            && JSON.stringify(V.groupDiscardIds(g, all)) === '[1,2,3]'
+            && V.groupReviewLabel(2) === '이 묶음에서 버릴 2장 옮기기' && V.groupReviewLabel(0) === ''
+            && V.groupAllLabel(1200) === '이 묶음 1,200장 모두 버리기',
           JSON.stringify(V.groupDiscardIds(g, both))));
         const t = { ids: [4, 5, 6], keepId: 5, keepReason: '흐린 사진 1장을 빼고 가장 선명한 사진', softIds: [], keptIds: [], timeOnly: true };
         out.push(sub('37i 이어 찍기 묶음: 추천 1장만 남김, 나머지 2장은 버림 후보, 안내 · 추천 까닭 문구',
@@ -649,6 +718,9 @@ const items = [
           && V.resultText({ trashed: 2, pairs: 1, pairFail: 1, logName: 'x.log' }).includes('짝 영상 1개도 같이 옮겼어요')
           && V.resultText({ trashed: 2, pairs: 1, pairFail: 1, logName: 'x.log' }).includes('짝 영상 1개는 옮기지 못했어요'),
         V.resultText({ trashed: 2, pairs: 1, pairFail: 1, logName: 'x.log' })));
+      out.push(sub('37b 모두 버리는 묶음이 있으면 확인 창에 한 줄 더, 없으면 그대로',
+        V.previewLines({ count: 3, groups: 1, trash: 3, move: 0, emptied: 1 }).includes('그중 묶음 1개는 한 장도 남기지 않아요.')
+          && !V.previewLines({ count: 3, groups: 1, trash: 3, move: 0, emptied: 0 }).some((l) => l.includes('한 장도'))));
       out.push(sub('37b 휴지통 용량 경고는 확인 창에 "주의:"로',
         V.previewLines({ count: 1, groups: 1, trash: 1, move: 0, warnings: ['C:\ 드라이브: 넘어요'] }).at(-1) === '주의: C:\ 드라이브: 넘어요'));
 
@@ -665,16 +737,22 @@ const items = [
         ]);
         for (const f of db.hashJobs('R1', 10)) db.setHash(f.path, f.size, f.mtimeMs, f.name === 'c.jpg' ? F : (f.name === 'a.jpg' ? H : N));
         const id = (n) => db.similarRows('R1').find((r) => r.name === n).id;
-        const err = (ids) => { try { D.checkDiscard(db, 'R1', ids); return null; } catch (e) { return e.message; } };
+        const err = (ids, whole) => { try { D.checkDiscard(db, 'R1', ids, whole); return null; } catch (e) { return e.message; } };
         const ok = D.checkDiscard(db, 'R1', [id('b.jpg')]);
         out.push(sub('37c 묶음의 한 장은 버릴 수 있음 (경로, 크기, 수정 시각, 그 묶음에서 남는 사진을 돌려줌)',
           ok.files.length === 1 && ok.files[0].path === 'R1/b.jpg' && ok.files[0].mtimeMs === 1000 && ok.groups === 1
             && JSON.stringify(ok.files[0].keepers) === JSON.stringify([{ path: 'R1/a.jpg', size: 100, mtimeMs: 1000 }]),
           JSON.stringify(ok)));
-        out.push(sub('37c 묶음을 전부 버리려 하면 거절', err([id('a.jpg'), id('b.jpg')]) === '묶음마다 적어도 한 장은 남겨 주세요'));
+        const ab = [id('a.jpg'), id('b.jpg')];
+        const whole = D.checkDiscard(db, 'R1', ab, ab);
+        out.push(sub('37c 묶음을 전부 버리기: 모두 버리기로 고른 번호(whole)가 없거나 일부만이면 거절, 모두면 됨(남길 사진 확인 없음, 한 장도 안 남는 묶음 1개)',
+          err(ab) === '묶음이 바뀌어 남길 사진이 없어졌어요. 화면을 다시 불러온 뒤 골라 주세요' && err(ab, [ab[0]]) === '묶음이 바뀌어 남길 사진이 없어졌어요. 화면을 다시 불러온 뒤 골라 주세요'
+            && whole.files.length === 2 && whole.files.every((f) => f.keepers === null) && whole.emptied === 1 && whole.groups === 1
+            && ok.emptied === 0 && !!err([id('b.jpg')], [id('a.jpg')]) && !!err([id('b.jpg')], 'x'),
+          JSON.stringify({ err: err(ab), part: err(ab, [ab[0]]), emptied: whole.emptied, keepers: whole.files.map((f) => f.keepers) })));
         out.push(sub('37c 묶음에 없는 사진, 같은 번호 두 번, 빈 목록, 이상한 번호는 거절',
           !!err([id('c.jpg')]) && !!err([id('b.jpg'), id('b.jpg')]) && !!err([]) && !!err(['x']) && !!err(null)));
-        // 37j 검증 지적: 이어 찍기로만 묶인 묶음도 버리기 확인이 같은 묶음으로 봐요 (한 장은 남겨야 함)
+        // 37j 검증 지적: 이어 찍기로만 묶인 묶음도 버리기 확인이 같은 묶음으로 봐요 (모두 버리려면 whole 로 모두 골라야 함)
         db.upsertFiles([
           row({ root: 'R3', path: 'R3/p1.jpg', name: 'p1.jpg', takenDay: '2026-05-05', takenAt: '2026-05-05T10:00:00', model: 'iPhone' }),
           row({ root: 'R3', path: 'R3/p2.jpg', name: 'p2.jpg', takenDay: '2026-05-05', takenAt: '2026-05-05T10:00:20', model: 'iPhone' }),
@@ -689,11 +767,13 @@ const items = [
           db.setEmbed(f.path, f.size, f.mtimeMs, AI3.MODEL.id, v3);
         }
         const id3 = (n) => db.similarRows('R3').find((r) => r.name === n).id;
-        const err3 = (ids) => { try { D.checkDiscard(db, 'R3', ids); return null; } catch (e) { return e.message; } };
+        const err3 = (ids, whole) => { try { D.checkDiscard(db, 'R3', ids, whole); return null; } catch (e) { return e.message; } };
+        const two3 = [id3('p1.jpg'), id3('p2.jpg')];
         const ok3 = D.checkDiscard(db, 'R3', [id3('p1.jpg'), id3('p2.jpg')]);
-        out.push(sub('37j 이어 찍기 묶음: 두 장은 버릴 수 있고 남는 사진이 keepers, 세 장 모두는 거절',
+        const all3 = [...two3, id3('p3.jpg')];
+        out.push(sub('37j 이어 찍기 묶음: 두 장은 버릴 수 있고 남는 사진이 keepers, 세 장 모두는 whole 없이 거절 · 두 장만 whole 이면 거절 · 모두 whole 이면 됨',
           ok3.files.length === 2 && ok3.groups === 1 && ok3.files[0].keepers.map((k) => k.path).join() === 'R3/p3.jpg'
-            && err3([id3('p1.jpg'), id3('p2.jpg'), id3('p3.jpg')]) === '묶음마다 적어도 한 장은 남겨 주세요',
+            && err3(all3) === '묶음이 바뀌어 남길 사진이 없어졌어요. 화면을 다시 불러온 뒤 골라 주세요' && err3(all3, two3) === '묶음이 바뀌어 남길 사진이 없어졌어요. 화면을 다시 불러온 뒤 골라 주세요' && err3(all3, all3) === null,
           JSON.stringify(ok3.files.map((f) => f.keepers))));
         // 라이브 포토 짝 영상: 같은 폴더, 같은 이름의 MP4
 
@@ -903,11 +983,27 @@ const items = [
         thenClickUntil: '그만두기',
       });
       const text = String(r.text);
-      out.push(sub('38a 묶음이 보이고 남김과 버림 표시, 아래 버튼', r.clicked === true && text.includes('묶음 1개') && text.includes('남김') && text.includes('버림') && text.includes('이 묶음은 모두 남기기') && text.includes('이 묶음에서 버릴 1장 옮기기'), `화면 글자:
+      out.push(sub('38a 묶음이 보이고 남김과 버림 표시, 아래 버튼', r.clicked === true && text.includes('묶음 1개') && text.includes('남김') && text.includes('버림') && text.includes('이 묶음은 모두 남기기') && text.includes('이 묶음 2장 모두 버리기') && text.includes('이 묶음에서 버릴 1장 옮기기'), `화면 글자:
  ${text.slice(0, 400).replace(/\s+/g, ' ')}`));
       out.push(sub('38b 확인 창: 1장을 옮긴다는 글과 결과를 말하는 버튼', text.includes('묶음 1개에서 1장을 옮겨요') && /1장 (휴지통으로|정리완료원본 폴더로) 옮기기/.test(text) && text.includes('그만두기'), `화면 글자: ${text.slice(-300).replace(/\s+/g, ' ')}`));
       out.push(sub('38c 사진 파일은 그대로 (확인 창까지만)', fs.existsSync(big) && fs.existsSync(small)));
       out.push(sub('38d 화면 오류 없음, 정상 종료', r.errors.length === 0 && r.exitCode === 0, `${r.errors.join(' / ')} 종료 코드 ${r.exitCode}`));
+
+      // 38f 사용자 요청 (2026-11-24): "이 묶음 2장 모두 버리기" → 두 장 모두 옮긴다는 확인 창 (옮기기는 누르지 않음)
+      const rAll = await launchCheck(APP, {
+        env: { PVM_USER_DATA: ud },
+        until: '백업 폴더 다시 읽기',
+        untilMs: 30000,
+        clickText: '비슷한 사진',
+        clickUntil: '확인하기',
+        thenClickText: '이 묶음 2장 모두 버리기',
+        thenClickUntil: '그만두기',
+      });
+      const textAll = String(rAll.text);
+      out.push(sub('38f 이 묶음 모두 버리기: 2장을 옮기고 한 장도 남기지 않는다는 확인 창, 사진 파일은 그대로',
+        rAll.errors.length === 0 && textAll.includes('묶음 1개에서 2장을 옮겨요') && textAll.includes('그중 묶음 1개는 한 장도 남기지 않아요')
+          && /2장 (휴지통으로|정리완료원본 폴더로) 옮기기/.test(textAll) && fs.existsSync(big) && fs.existsSync(small),
+        `화면 글자: ${textAll.slice(-300).replace(/\s+/g, ' ')} ${rAll.errors.join(' / ')}`));
 
       // 38e 사용자 결정 (2026-11-04): "이 묶음은 모두 남기기"를 다음 실행에도 기억 → 그 묶음은 숨기고 다시 보기 버튼
       const r2 = await launchCheck(APP, {
@@ -1085,24 +1181,27 @@ const items = [
           row({ root: 'R1', path: 'R1/b.jpg', name: 'b.jpg' }),
           row({ root: 'R1', path: 'R1/v.mp4', name: 'v.mp4', mediaType: 'video' }),
         ]);
-        const jobs0 = db.embedJobs('R1', 10, 0, 'm1').map((f) => f.name);
-        const [a, b] = db.embedJobs('R1', 10, 0, 'm1');
+        const jobs0 = db.embedJobs('R1', 10, null, 'm1').map((f) => f.name);
+        // 같은 날이라 큰 번호(b)부터 나와요 (나중에 할 일 15번) → 이름으로 찾아요
+        const byName = (n) => db.embedJobs('R1', 10, null, 'm1').find((f) => f.name === n);
+        const a = byName('a.jpg');
+        const b = byName('b.jpg');
         db.setEmbed(a.path, a.size, a.mtimeMs, 'm1', A.toInt8(new Float32Array(512).fill(1)));
         db.setEmbed(b.path, b.size, b.mtimeMs, 'm1', null);
-        const jobs1 = db.embedJobs('R1', 10, 0, 'm1').map((f) => f.name);
+        const jobs1 = db.embedJobs('R1', 10, null, 'm1').map((f) => f.name);
         const p1 = db.embedProgress('R1', 'm1');
         const rows = db.similarRows('R1');
-        const jobsNew = db.embedJobs('R1', 10, 0, 'm2').map((f) => f.name);
+        const jobsNew = db.embedJobs('R1', 10, null, 'm2').map((f) => f.name);
         out.push(sub('56d 할 일은 사진만, 저장하면(실패 포함) 빠지고 진행에 셈, 모델이 바뀌면 다시 할 일',
-          JSON.stringify(jobs0) === '["a.jpg","b.jpg"]' && jobs1.length === 0 && p1.total === 2 && p1.done === 2 && JSON.stringify(jobsNew) === '["a.jpg","b.jpg"]',
+          JSON.stringify(jobs0) === '["b.jpg","a.jpg"]' && jobs1.length === 0 && p1.total === 2 && p1.done === 2 && JSON.stringify(jobsNew) === '["b.jpg","a.jpg"]',
           JSON.stringify([jobs0, jobs1, p1, jobsNew])));
         out.push(sub('56d 묶기용 줄에 특징값(512바이트)과 모델 이름, 실패는 null',
           rows[0].vec instanceof Uint8Array && rows[0].vec.length === 512 && rows[0].embedModel === 'm1' && rows[1].vec === null && rows[1].embedModel === null, JSON.stringify(rows.map((x) => [x.name, x.vec && x.vec.length, x.embedModel]))));
         db.resetFailedThumbs('R1');
-        out.push(sub('56d 썸네일 다시 만들기를 하면 특징값 실패 기록도 지워져 다시 할 일로', db.embedJobs('R1', 10, 0, 'm1').map((f) => f.name).join() === 'b.jpg'));
+        out.push(sub('56d 썸네일 다시 만들기를 하면 특징값 실패 기록도 지워져 다시 할 일로', db.embedJobs('R1', 10, null, 'm1').map((f) => f.name).join() === 'b.jpg'));
       });
 
-      // 56i 검증 지적: AI 로 나뉜 이어 찍기 묶음도 버리기 확인이 같은 묶음으로 봐요 (나뉜 한 묶음을 다 버리면 거절)
+      // 56i 검증 지적: AI 로 나뉜 이어 찍기 묶음도 버리기 확인이 같은 묶음으로 봐요 (나뉜 한 묶음을 whole 없이 다 버리면 거절)
       await withDb(env, 'similar-ai-discard', async (db) => {
         const D = require('../lib/similar-discard');
         const va = A.toInt8(new Float32Array(512).map((_, i) => Math.sin(i * 0.37)));
@@ -1120,8 +1219,8 @@ const items = [
         let err = '';
         try { D.checkDiscard(db, 'R4', [id4('a1.jpg'), id4('a2.jpg')]); } catch (e) { err = e.message; }
         const ok = D.checkDiscard(db, 'R4', [id4('a2.jpg'), id4('b2.jpg')]);
-        out.push(sub('56i AI 로 장면이 나뉘면 두 묶음, 한 묶음을 다 버리면 거절, 묶음마다 한 장씩은 버릴 수 있음',
-          groups.length === 2 && err === '묶음마다 적어도 한 장은 남겨 주세요' && ok.groups === 2, JSON.stringify({ groups: groups.map((g) => g.ids), err, okGroups: ok.groups })));
+        out.push(sub('56i AI 로 장면이 나뉘면 두 묶음, 한 묶음을 whole 없이 다 버리면 거절, 묶음마다 한 장씩은 버릴 수 있음',
+          groups.length === 2 && err === '묶음이 바뀌어 남길 사진이 없어졌어요. 화면을 다시 불러온 뒤 골라 주세요' && ok.groups === 2, JSON.stringify({ groups: groups.map((g) => g.ids), err, okGroups: ok.groups })));
       });
 
       // 56e 특징값 만들기 (가짜 세션): 모델이 없으면 아무것도 안 함, 썸네일 실패는 null, 가져오기 중엔 쉼, 끝나면 세션을 닫음
@@ -1156,7 +1255,7 @@ const items = [
           const t0 = Date.now();
           const r = await em.run('R1', null, { isBusy: () => Date.now() < busyUntil });
           const waited = Date.now() - t0;
-          const left = db.embedJobs('R1', 10, 0, A.MODEL.id).map((f) => f.name);
+          const left = db.embedJobs('R1', 10, null, A.MODEL.id).map((f) => f.name);
           out.push(sub('56e 만든 2장 · 썸네일 실패 1장(null) · 원본 못 읽음 1장(다음에 다시), 가져오기 중엔 쉼, 끝나면 세션 닫음',
             r.made === 2 && r.failed === 1 && r.skipped === 1 && JSON.stringify(left) === '["4.jpg"]' && waited >= 1000 && loads === 1 && releases === 1,
             JSON.stringify({ r, left, waited, loads, releases })));
@@ -1172,7 +1271,7 @@ const items = [
             thrown = e.message;
           }
           out.push(sub('56e 모델을 열지 못하면 회차가 오류로 끝남 (특징값을 "실패"로 적지 않아 고친 뒤 다시 만들 수 있음)',
-            thrown.includes('DLL') && db.embedJobs('R1', 10, 0, A.MODEL.id).map((f) => f.name).includes('9.jpg'), thrown));
+            thrown.includes('DLL') && db.embedJobs('R1', 10, null, A.MODEL.id).map((f) => f.name).includes('9.jpg'), thrown));
         } finally {
           A.MODEL.bytes = saved;
         }

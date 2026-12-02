@@ -10,6 +10,8 @@
 // ⚠️ 인터넷에 나가는 예외는 지도 하나예요: 지도 그림(pvm://tile)과 장소 검색(gallery:search-place)을 lib/map-net.js 가 대신 받아 와요.
 //    나가는 것은 지도 번호, 검색어, 앱 이름표뿐이에요 (사진, 파일 이름, 경로, 좌표 목록은 안 나가요). 창을 열거나 목록을 읽을 때는 나가지 않아요
 //    장소 이름(gallery:place-name)은 사용자가 "장소 이름 보기"를 누른 사진 한 장의 좌표만, 소수점 3자리로 줄여 보내요. 받은 이름은 DB에 두고 다시 보내지 않아요
+//    AI 모델 파일(이미지 · 글, gallery:ai-download · gallery:ai-search-download)은 사용자가 확인 창에서 누를 때만 정해진 주소에서 받아요.
+//    나가는 것은 파일 요청뿐이에요 (사진 · 검색어 · 파일 이름 · 경로는 안 나가요). 뜻으로 찾기의 검색어는 PC 안에서만 써요
 //    지도 출처 링크는 gallery:open-map-credit 이 고정 주소 하나만 기본 브라우저로 열어요
 //    (docs/superpowers/specs/2026-11-02-map-pick-design.md 4, 5절)
 //
@@ -35,21 +37,28 @@ const { pathToFileURL } = require('url');
 const { openDb } = require('./lib/db');
 const { createLibrary } = require('./lib/library');
 const { createThumbs, pruneAllowed } = require('./lib/thumbs');
+const { createProcMake } = require('./lib/thumb-proc');
 const { handleMedia } = require('./lib/media-protocol');
+const { fileRangeResponse } = require('./lib/byte-range');
 const { now } = require('./lib/logger');
 const { normalizeRequest, planEdit, toPreview, MAX_TARGETS } = require('./lib/manual-edit');
 const { createJournal, recover } = require('./lib/manual-journal');
 const { buildSuggestions, pickSuggestions } = require('./lib/location-suggest');
 const { createSkips } = require('./lib/suggest-skips');
 const { createMapNet, roundCoord, roundCity } = require('./lib/map-net');
-const { buildGroups, createHasher, isBlurry } = require('./lib/similar');
+const { buildGroups, createHasher, isBlurry, qualityOf } = require('./lib/similar');
 const ai = require('./lib/similar-ai');
+const clipText = require('./lib/clip-text');
 const { checkDiscard, checkSelected, discardInfo, discardFiles } = require('./lib/similar-discard');
-const { createDriveKindOf } = require('./lib/platform');
+const { createDriveKindOf, canUseRecycleBin } = require('./lib/platform');
 const { createPreviewDrive } = require('./lib/preview-drive');
 const { historyFromJobs, planFill, toFillPreview, runFill, undoFill, lastFillRun } = require('./lib/fill-nodate');
 const { isTagKind, normalizeTagEdit, planTagEdit, toTagPreview, cleanTagName, cleanHotkey, normalizeRename, planTagRename } = require('./lib/manual-tags');
 const { readCleanHistory, cleanedFolders, cleanedDirOf } = require('./lib/clean-history');
+const { rotateFile, rotateKind, TURNS } = require('./lib/media-edit');
+const fileTags = require('./lib/file-tags');
+const { probeVideo, sameVideoHash } = require('./lib/tools');
+const sameVideo = require('./lib/same-video');
 
 const SCHEME = 'pvm';
 const TABS = ['all', 'photo', 'video', 'screenshot'];
@@ -87,6 +96,7 @@ function cleanFilter(f) {
     tag: typeof x.tag === 'string' && x.tag ? x.tag.slice(0, 200) : null,
     info: INFOS.includes(x.info) ? x.info : null,
     area: cleanArea(x.area),
+    meaning: x.meaning === true, // 뜻으로 찾기 (⑤). 사진 번호(ids)는 화면에서 받지 않고 main 이 채워요
   };
 }
 
@@ -119,7 +129,7 @@ function checkIds(ids) {
 // 화면에는 정해진 문장과 오류 코드(EISDIR, EACCES 같은 짧은 영문 대문자)만 보여요
 const codeNote = (e) => (e && typeof e.code === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(e.code) ? ` (${e.code})` : '');
 
-function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt, isRunning, logger, userDir, loadScreen, getJobPending, isPlanning, mapFetch, openExternal, openPath, appVersion, trash, pickFolder, makeDriveKindOf = createDriveKindOf }) {
+function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt, isRunning, logger, userDir, loadScreen, getJobPending, isPlanning, mapFetch, openExternal, openPath, appVersion, trash, pickFolder, fileRewrite = null, makeDriveKindOf = createDriveKindOf }) {
   const base = typeof userDir === 'function' ? userDir() : userDir;
   // 백업 폴더 경로. 끝의 \ 나 / 가 달라도 같은 폴더로 보게 path.resolve 로 한 번만 다듬어요 (대소문자는 그대로 둬요).
   //   DB의 root 열쇠가 되니 모든 곳이 이 함수 하나를 써요
@@ -212,6 +222,13 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     } catch (e) {
       errorLog('띄어쓰기만 다른 태그 합치기', e);
     }
+    // 파일에서 읽은 태그(옛 "앨범 태그" 줄)를 태그 목록으로 옮겨요 (31 ②: 파일 태그도 고칠 수 있게, 처음 켤 때 한 번 많이 옮겨요)
+    try {
+      const n = db.adoptOldFileTags();
+      if (n) startupLog([`파일에 적힌 태그를 사진 ${n}장의 태그 목록에 넣었어요`]);
+    } catch (e) {
+      errorLog('파일 태그를 태그 목록에 넣기', e);
+    }
     // 내가 붙인 태그를 목록 표(file_tags)에 다시 맞춰요 (옛 빌드로 다시 읽은 파일에서 빠졌을 수 있어요)
     try {
       const n = db.resyncManualTags();
@@ -246,11 +263,19 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   // ---------- 읽기와 썸네일 ----------
   let library = null;
   let thumbs = null;
+  let thumbMake = null;
   // 원본을 못 읽어 미리보기를 작은 썸네일로 대신 보낸 사진 번호들. 원본으로 다시 보내면 빠져요
   //   화면의 <img>는 응답 헤더를 못 읽어서, 그림을 받은 뒤 gallery:preview-fallback 으로 물어봐요 (2026-11-11 사용자 결정)
   const previewFallbacks = new Set();
   if (db) {
-    thumbs = createThumbs({ db, thumbDir: path.join(base, 'thumbs'), getTools, isBusy: busy, logger });
+    // 그림 만들기는 따로 도는 프로그램(lib/thumb-worker.js)에서: sharp 가 어떤 사진에서 꺼져도 앱은 그 칸만 "그림 없음" (2026-11-24)
+    //   그 프로그램이 꺼지면 기다리던 그림만 실패로 기록하고, 다음 그림 때 새로 띄워요 (실패한 칸은 '실패 다시 시도' 때만 다시)
+    thumbMake = createProcMake({
+      spawn: (file) => require('electron').utilityProcess.fork(file, [], { serviceName: 'pvm-gallery-thumbs' }),
+      videoTimeoutMs: 60000,
+      onCrash: ({ code, pending }) => console.error(`갤러리 그림 프로그램이 꺼졌어요 (code ${code}, 기다리던 그림 ${pending}개는 그림 없이 보여요)`),
+    });
+    thumbs = createThumbs({ db, thumbDir: path.join(base, 'thumbs'), getTools, isBusy: busy, logger, make: thumbMake });
     library = createLibrary({
       db,
       getEt,
@@ -347,15 +372,15 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     return out;
   });
 
-  ipcMain.handle('gallery:list-days', (e, filter) => {
+  ipcMain.handle('gallery:list-days', async (e, filter) => {
     const root = rootNow();
-    return db && root ? db.listDays(root, cleanFilter(filter)) : [];
+    return db && root ? db.listDays(root, await withMeaning(root, cleanFilter(filter))) : [];
   });
 
-  ipcMain.handle('gallery:list-files', (e, day, filter) => {
+  ipcMain.handle('gallery:list-files', async (e, day, filter) => {
     if (day !== null && !(typeof day === 'string' && DAY_RE.test(day))) throw new Error('날짜 모양이 올바르지 않아요');
     const root = rootNow();
-    return db && root ? db.listFiles(root, day, cleanFilter(filter)) : [];
+    return db && root ? db.listFiles(root, day, await withMeaning(root, cleanFilter(filter))) : [];
   });
 
   // ---------- 정리 화면 (읽기만) ----------
@@ -403,9 +428,9 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   });
 
   // 조건에 맞는 파일 id 전체 ("목록 전체 선택"용). 순서는 화면 목록과 같아요
-  ipcMain.handle('gallery:list-ids', (e, filter) => {
+  ipcMain.handle('gallery:list-ids', async (e, filter) => {
     const root = rootNow();
-    return db && root ? db.listIds(root, cleanFilter(filter)) : [];
+    return db && root ? db.listIds(root, await withMeaning(root, cleanFilter(filter))) : [];
   });
 
   // 패널에 보일 정보. 파일 경로(path, root)는 화면에 주지 않아요 (화면은 경로를 몰라도 돼요)
@@ -440,7 +465,8 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     if (planningNow) throw new Error('미리보기가 끝난 뒤에 화면을 바꿀 수 있어요');
     // 가져오기 화면으로 가면 거르기를 끝내요 ("거르기 끝내고 가져오기로" 버튼도 이 길로 와요)
     //   옮기는 중이면 기다려요 (옮긴 장수를 다 센 뒤에 끝내려고)
-    if (name === 'import' && screen && discarding) throw new Error('사진을 옮기는 중이에요. 끝난 뒤 다시 눌러 주세요');
+    //   거르기 중이 아니어도 옮기는 중(휴지통 · 돌리기)이면 막아요 (#138 검증 ⚠️: 가져오기가 같은 이름 파일을 만들지 않게)
+    if (name === 'import' && discarding) throw new Error('사진을 옮기는 중이에요. 끝난 뒤 다시 눌러 주세요');
     if (name === 'import') endScreening();
     await loadScreen(name);
     return true;
@@ -743,10 +769,11 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     if (typeof v !== 'string' || !v || v.length > 200) throw new Error('태그 이름이 올바르지 않아요.');
     return v;
   };
-  // 내가 만든 태그 정의를 찾아요. 없으면 (앨범 태그뿐이거나 그 사이 지워졌으면) 거절해요
+  // 태그 정의를 찾아요. 없으면 (그 사이 지워졌으면) 거절해요
+  //   31 ② 부터 파일에서 읽은 태그도 목록에 들어가 모두 고칠 수 있어요
   const mineOrThrow = (root, name) => {
     const d = db.tagDef(root, tagNameArg(name));
-    if (!d) throw new Error(`'${name}'은 내가 만든 태그가 아니라서 바꿀 수 없어요. 앨범에서 가져온 태그는 읽기 전용이에요.`);
+    if (!d) throw new Error(`'${name}' 태그를 찾지 못했어요. 목록을 다시 열어 주세요.`);
     return d;
   };
   const defState = (d) => (d ? { hotkey: d.hotkey } : null);
@@ -826,6 +853,152 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     }
     const batchId = saveTagBatch(root, kind, items, defs, '태그 지우기', `\n태그 ${a.name}`);
     return { batchId, kind, count: items.length, name: a.name };
+  });
+
+  // ---------- 파일에 태그 쓰기 (31 ②, 2026-11-24, docs/decisions/2026-11-23-태그-파일에-쓰기.md) ----------
+  //   태그를 붙이고 떼는 것은 DB 에만 저장돼요 ("파일에 쓰지 않은 태그"). 사용자가 "N장 파일에 태그 쓰기"를 누르면 그때 모아서 써요
+  //   한 장씩: 파일이 그대로인지 → 지금 파일 태그를 다시 읽어 목록에 합침 → 로그 → 쓰기 → 다시 읽어 확인 → DB 에 "쓴 목록" 기록
+  //   실패한 사진은 그대로 "쓰지 않은 태그"로 남아요 → 다시 누르면 남은 것만 이어서 써요
+  let tagWriting = false;
+  let tagAskPending = false; // 닫기 창에서 "지금 쓰기"를 골랐는데 화면이 아직 못 받았을 때 (갤러리 화면을 새로 여는 중)
+  const extName = (p) => (path.extname(p).slice(1) || '확장자 없음').toUpperCase();
+  // 쓸 것 미리보기 (아무것도 쓰지 않아요) → { total, writable, unwritable, unwritableExts, bytes, maxBytes, videoBytes, free, enough }
+  //   free: 백업 폴더 드라이브의 빈 공간 (모르면 null). exiftool 은 파일 하나를 새로 만든 뒤 바꿔 끼워서, 가장 큰 파일만큼 빈 공간이 있어야 해요
+  function tagWriteInfo(root) {
+    const rows = db.tagWritePending(root);
+    const exts = new Set();
+    let unwritable = 0;
+    let bytes = 0;
+    let maxBytes = 0;
+    let videoBytes = 0;
+    for (const r of rows) {
+      const kind = fileTags.writableKind(r.path);
+      if (!kind) {
+        unwritable++;
+        exts.add(extName(r.path));
+        continue;
+      }
+      bytes += r.size || 0;
+      maxBytes = Math.max(maxBytes, r.size || 0);
+      if (kind === 'video') videoBytes += r.size || 0;
+    }
+    let free = null;
+    try {
+      const st = fs.statfsSync(root);
+      free = st.bavail * st.bsize;
+    } catch (err) { /* 모르면 확인하지 않아요 */ }
+    return {
+      total: rows.length, writable: rows.length - unwritable, unwritable, unwritableExts: [...exts].sort(),
+      bytes, maxBytes, videoBytes, free, enough: free === null || free > maxBytes + 64 * 1024 * 1024,
+    };
+  }
+  // 띠와 미리보기 창이 같이 써요. 거르기 중 · 폴더 없음이면 0 으로
+  ipcMain.handle('gallery:tag-write-info', () => {
+    const root = rootNow();
+    const ask = tagAskPending;
+    tagAskPending = false;
+    if (screen || !db || !root) return { total: 0, writable: 0, unwritable: 0, unwritableExts: [], bytes: 0, maxBytes: 0, videoBytes: 0, free: null, enough: true, ask: false };
+    return { ...tagWriteInfo(root), ask };
+  });
+  // 쓰기 → { total, written, same, failed: [{ name, why }], unwritable, jobUpdated, stopped }
+  ipcMain.handle('gallery:tag-write', async () => {
+    const root = editReady();
+    if (tagWriting || discarding || filling) throw new Error('다른 작업이 끝난 뒤에 할 수 있어요');
+    if (library && library.isScanning()) throw new Error('백업 폴더를 읽는 중이에요. 끝난 뒤 다시 눌러 주세요');
+    const et = getEt();
+    if (!et) throw new Error('exiftool 을 찾지 못해서 파일에 쓸 수 없어요');
+    const info = tagWriteInfo(root);
+    if (!info.enough) throw new Error('백업 폴더 드라이브의 빈 공간이 모자라요. 가장 큰 파일보다 빈 공간이 넉넉해야 써요');
+    const rows = db.tagWritePending(root).filter((r) => fileTags.canWrite(r.path));
+    const t = getTools();
+    const ffprobe = t && t.ffprobe && t.ffprobe.ok ? t.ffprobe.path : null;
+    const res = { total: rows.length, written: 0, same: 0, failed: [], unwritable: info.unwritable, jobUpdated: 0, stopped: false };
+    if (!rows.length) return res;
+    tagWriting = true;
+    discarding = true; // 돌리기 · 버리기 · 채우기와 겹치지 않게 (같은 파일을 두 곳에서 고치지 않게)
+    let log = null;
+    const note = (line) => { try { if (log) log.write(line); } catch (err) { /* 로그 실패는 계속 */ } };
+    try {
+      try {
+        log = logger.newLog('tag-write', `# 파일에 태그 쓰기 / ${now()} / ${rows.length}장\n# 백업 폴더: ${root}\n# 줄: 결과\t경로\t파일에 있던 태그 → 쓴 태그 (이유)`);
+      } catch (err) {
+        errorLog('태그 쓰기 로그', err);
+        throw new Error('로그 파일을 만들지 못해서 쓰지 않았어요');
+      }
+      let binCheck = null; // 남은 임시 파일을 휴지통으로 옮길 수 있는 드라이브인지 (필요할 때 한 번 만들어요)
+      for (let k = 0; k < rows.length; k++) {
+        const r = rows[k];
+        send('gallery:tag-write-progress', { done: k, total: rows.length });
+        // 앱을 끄면 멈춰요 (남은 것은 다음에 이어서)
+        if (closed) { res.stopped = true; break; }
+        // 지난번에 쓰다 꺼져서 남은 임시 파일은 휴지통으로 (있으면 exiftool 이 쓰지 못해요)
+        //   휴지통을 쓸 수 없는 드라이브(USB 등)나 "바로 제거" 설정이면 옮기지 않고 그 사진만 건너뛰어요 (직접 지우도록 알림)
+        let blocked = null;
+        for (const tmp of fileTags.leftoverTemps([r.path])) {
+          try {
+            if (!trash) throw new Error('휴지통을 쓸 수 없어요');
+            if (!binCheck) binCheck = makeDriveKindOf();
+            const recycle = binCheck.recycleOf ? await binCheck.recycleOf(tmp) : null;
+            if (!canUseRecycleBin(await binCheck(tmp)) || (recycle && recycle.nuke)) {
+              throw new Error(`이 드라이브는 휴지통을 쓸 수 없어요. 탐색기에서 ${path.basename(tmp)} 을 직접 지운 뒤 다시 써 주세요`);
+            }
+            await trash(tmp);
+            note(`임시 파일 휴지통\t${tmp}`);
+          } catch (err) {
+            blocked = `지난번에 남은 임시 파일을 휴지통으로 옮기지 못했어요 (${err.message})`;
+          }
+        }
+        let out;
+        let tok = null;
+        if (blocked) {
+          out = { ok: false, why: blocked };
+        } else {
+          try {
+            tok = fileRewrite ? await fileRewrite.before(r.path) : null;
+            out = await fileTags.writeFileTags(et, r.path, null, { size: r.size, mtimeMs: r.mtimeMs }, {
+              plan: (cur) => db.adoptFileTagsNow(r.path, root, cur),
+              probe: ffprobe ? (p) => probeVideo(ffprobe, p) : null,
+              onBefore: ({ before }) => note(`쓰는 중\t${r.path}\t${tagText(before)}`),
+            });
+          } catch (err) {
+            out = { ok: false, why: err.message };
+          }
+        }
+        if (out.ok) {
+          // DB 에 못 적어도(앱을 끄는 중 등) 파일은 이미 맞게 쓰여 있어요 → 다음에 읽을 때 파일 태그로 맞춰져요
+          try {
+            db.markTagsWritten(r.path, out.list, out.same ? null : out.stat);
+          } catch (err) {
+            note(`DB 기록 실패	${r.path}	${err.message}`);
+          }
+          if (out.same) {
+            res.same++;
+            note(`같음\t${r.path}\t${tagText(out.list)}`);
+          } else {
+            res.written++;
+            note(`씀\t${r.path}\t${tagText(out.before)} → ${tagText(out.list)}${out.verified ? '' : ' (내용 지문 확인 안 됨)'}`);
+            try {
+              // 가져오기 기록(원본 정리가 믿는 서명 · 지문)은 내용이 그대로인 것을 지문으로 확인했을 때만 새로 고쳐요
+              const n = fileRewrite && out.verified ? await fileRewrite.after(tok, r.path) : 0;
+              res.jobUpdated += n;
+              if (n) note(`가져오기 기록 지문 갱신 ${n}개\t${r.path}`);
+            } catch (err) {
+              note(`가져오기 기록 지문 갱신 실패\t${r.path}\t${err.message}`);
+            }
+          }
+        } else {
+          res.failed.push({ name: path.basename(r.path), why: out.why });
+          note(`실패\t${r.path}\t${tagText(out.before || [])} (${out.why})`);
+        }
+      }
+      send('gallery:tag-write-progress', { done: rows.length, total: rows.length });
+      note(`# 끝 ${now()} / 씀 ${res.written}, 이미 같음 ${res.same}, 실패 ${res.failed.length}, 쓸 수 없는 형식 ${res.unwritable}${res.stopped ? ', 멈춤' : ''}`);
+    } finally {
+      tagWriting = false;
+      discarding = false;
+      send('gallery:library-changed');
+    }
+    return res;
   });
 
   // ---------- 장소 검색과 지도 출처 ----------
@@ -915,10 +1088,18 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   let modelChecked = false; // 이번 실행에서 모델 파일 SHA-256 을 확인했는지
   let downloadAbort = null; // 받는 중이면 끌 때 멈춰요
   const aiInfo = { downloading: false, got: 0, error: '' }; // 받기 상태 (화면 표시용)
+  const textInfo = { downloading: false, got: 0, error: '' }; // 뜻으로 찾기 글 모델 받기 상태 (⑤)
+  let textAbort = null;
+  let textChecked = false; // 이번 실행에서 글 모델 파일 SHA-256 을 확인했는지
+  const textEncoder = clipText.createTextEncoder({ base }); // 처음 찾을 때만 모델을 열고, 5분 안 쓰면 닫아요
+  const textState = () => ({
+    model: clipText.textModelReady(base) ? 'ready' : textInfo.downloading ? 'downloading' : 'none',
+    bytes: clipText.TEXT_MODEL.bytes, got: textInfo.got, error: textInfo.error,
+  });
   const aiProgress = (root) => {
     const ready = ai.modelReady(base);
     const p = ready && root ? db.embedProgress(root, ai.MODEL.id) : { total: 0, done: 0 };
-    return { model: ready ? 'ready' : aiInfo.downloading ? 'downloading' : 'none', bytes: ai.MODEL.bytes, got: aiInfo.got, error: aiInfo.error, ...p, embedding, waiting: embedding && busy() };
+    return { model: ready ? 'ready' : aiInfo.downloading ? 'downloading' : 'none', bytes: ai.MODEL.bytes, got: aiInfo.got, error: aiInfo.error, ...p, embedding, waiting: embedding && busy(), text: textState() };
   };
   const sendAi = (root) => {
     try { send('gallery:ai-progress', aiProgress(root)); } catch (e) { /* 끄는 중 */ }
@@ -956,6 +1137,7 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       })
       .finally(() => {
         embedding = false;
+        meaningCache.clear(); // 분석된 사진이 늘었으니 뜻으로 찾기 결과를 다시 계산해요 (화면은 분석이 끝나면 목록을 다시 받아요)
         const again = embedAgain;
         embedAgain = null;
         if (closed) return;
@@ -964,12 +1146,11 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       });
   }
 
-  // AI 상태 → { model: 'none'|'downloading'|'ready', bytes, got, error, total, done, embedding, waiting }
+  // AI 상태 → { model: 'none'|'downloading'|'ready', bytes, got, error, total, done, embedding, waiting, text: { model, bytes, got, error } }
   ipcMain.handle('gallery:ai-state', () => aiProgress(rootNow()));
 
   // AI 모델 받기 (화면 확인 창에서 누른 뒤에만). 정해진 주소 하나 · SHA-256 확인 (lib/similar-ai.js)
-  ipcMain.handle('gallery:ai-download', async () => {
-    if (ai.modelReady(base)) return aiProgress(rootNow());
+  async function downloadImageModel() {
     if (aiInfo.downloading) throw new Error('이미 받는 중이에요');
     aiInfo.downloading = true;
     aiInfo.got = 0;
@@ -1000,9 +1181,106 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       downloadAbort = null;
       if (!closed) sendAi(rootNow());
     }
+  }
+
+  ipcMain.handle('gallery:ai-download', async () => {
+    if (ai.modelReady(base)) return aiProgress(rootNow());
+    await downloadImageModel();
     const root = rootNow();
     if (root) startEmbedding(root, 'full');
     return aiProgress(root);
+  });
+
+  // ---------- 뜻으로 찾기 (⑤, lib/clip-text.js) ----------
+  //   글 모델(파일 3개)은 사용자가 확인 창에서 누를 때만 받아요. 사진 특징값은 "비슷한 사진"이 만든 것을 그대로 써요
+  //   검색어는 PC 안에서 특징값으로 바꾸고, 특징값이 있는 사진과만 비교해요 (아직 분석 안 된 사진은 빠져요)
+  async function downloadTextModel() {
+    if (textInfo.downloading) throw new Error('이미 받는 중이에요');
+    textInfo.downloading = true;
+    textInfo.got = 0;
+    textInfo.error = '';
+    textAbort = new AbortController();
+    sendAi(rootNow());
+    const log = (() => {
+      try { return logger.newLog('ai-model', `글 모델 받기 ${now()}`); } catch (e) { return null; }
+    })();
+    try {
+      if (log) log.write(`받는 곳: ${clipText.TEXT_MODEL.files.map((f) => f.url).join(' , ')} (${clipText.TEXT_MODEL.bytes} 바이트, ${clipText.TEXT_MODEL.label})`);
+      await clipText.downloadTextModel({
+        fetchImpl: (...a) => mapFetch(...a),
+        base,
+        onProgress: (got) => { textInfo.got = got; sendAi(rootNow()); },
+        signal: textAbort.signal,
+      });
+      if (log) log.write('받기 끝, SHA-256 맞음');
+      textChecked = true; // 방금 받으면서 확인했어요
+    } catch (e) {
+      textInfo.error = e.message;
+      if (log) log.write(`받기 실패: ${e.message}`);
+      throw e;
+    } finally {
+      textInfo.downloading = false;
+      textAbort = null;
+      if (!closed) sendAi(rootNow());
+    }
+  }
+
+  // 뜻으로 찾기에 필요한 모델(이미지 + 글) 중 없는 것만 받기 (화면 확인 창에서 누른 뒤에만)
+  ipcMain.handle('gallery:ai-search-download', async () => {
+    if (!ai.modelReady(base)) await downloadImageModel();
+    if (!clipText.textModelReady(base)) await downloadTextModel();
+    meaningCache.clear();
+    const root = rootNow();
+    if (root) startEmbedding(root, 'full');
+    return aiProgress(root);
+  });
+
+  // 검색어 → { ready: 모델이 다 있음, ids: 비슷한 사진 번호(점수 순), unknown: 모르는 낱말, error }
+  //   같은 폴더 · 검색어면 다시 계산하지 않아요 (목록 · 날짜별 파일 · 전체 선택이 같은 결과를 씀)
+  //   분석 회차가 끝날 때 · 모델을 받은 뒤에만 비워요 (분석 중에 매번 다시 계산하면 화면에 없던 사진이 전체 선택에 섞여요)
+  const meaningCache = new Map();
+  function meaningResult(root, query) {
+    const q = String(query || '').trim().replace(/\s+/g, ' ');
+    if (!q || !db || !root || !ai.modelReady(base) || !clipText.textModelReady(base)) return Promise.resolve({ ready: false, ids: [], unknown: [], error: '' });
+    if (!hashing) startEmbedding(root, 'full'); // 분석이 덜 됐으면 이어서 (지문을 만드는 중이면 그 뒤에)
+    const key = `${root}\n${q}`;
+    let hit = meaningCache.get(key);
+    if (hit) return hit;
+    hit = (async () => {
+      try {
+        if (!textChecked) {
+          const ok = await clipText.verifyTextModel(base);
+          textChecked = true;
+          if (!ok) {
+            textInfo.error = '글 모델 파일이 원래 것과 달라서 쓰지 않았어요. 다시 받아 주세요.';
+            meaningCache.clear();
+            return { ready: false, ids: [], unknown: [], error: textInfo.error };
+          }
+        }
+        const { vec, unknown } = await textEncoder.embed(q);
+        const ids = vec ? clipText.rankByText(vec, db.embedRows(root, ai.MODEL.id)) : [];
+        return { ready: true, ids, unknown, error: '' };
+      } catch (e) {
+        meaningCache.delete(key); // 실패는 기억하지 않아요 (다시 찾으면 다시 해 봐요)
+        errorLog('뜻으로 찾기', e);
+        return { ready: true, ids: [], unknown: [], error: '뜻으로 찾지 못했어요. 프로그램을 다시 켜 주세요 (자세한 내용은 오류 로그).' };
+      }
+    })();
+    if (meaningCache.size >= 8) meaningCache.delete(meaningCache.keys().next().value);
+    meaningCache.set(key, hit);
+    return hit;
+  }
+  // 목록 조건에 뜻으로 찾기 결과를 넣어요: 검색어 대신 고른 사진 번호만
+  async function withMeaning(root, f) {
+    if (!f.meaning || !f.query.trim()) return { ...f, meaning: false };
+    const r = await meaningResult(root, f.query);
+    return { ...f, query: '', ids: r.ids };
+  }
+
+  // 뜻으로 찾기 상태 → { ready, hits, unknown, error } (모델 받기 · 분석 진행은 gallery:ai-state)
+  ipcMain.handle('gallery:meaning-state', async (e, query) => {
+    const r = await meaningResult(rootNow(), typeof query === 'string' ? query.slice(0, 200) : '');
+    return { ready: r.ready, hits: r.ids.length, unknown: r.unknown, error: r.error };
   });
 
   // "이 묶음은 모두 남기기"를 누른 사진 (다음 실행에도 기억해요, 2026-11-04 사용자 결정). DB를 새로 만들어도 남게 경로로 적어요
@@ -1011,6 +1289,7 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   // 묶음 목록 → { progress: { total, done, hashing }, hiddenKept: 숨긴 묶음 수,
   //   groups: [{ ids, keepId, softIds, keptIds, timeOnly, takenAt, files: [{ id, name, width, height, size, takenAt, blurry }] }] }
   //   blurry: 흐림 점수가 BLUR_LIMIT 이상 (lib/similar.js). 점수가 아직 없으면 false
+  //   exposure: 'dark' | 'bright' | null (묶음 안에서 노출이 벗어남), small: 묶음에서 가장 큰 사진의 절반보다 작음 (lib/similar.js qualityOf)
   //   모든 사진을 "모두 남기기"로 기억한 묶음은 숨겨요. 일부만 기억한 묶음(새 사진이 들어옴)은 기억한 사진이 처음부터 남김(keptIds)
   ipcMain.handle('gallery:similar-list', () => {
     const root = editReady({ screenOk: true });
@@ -1027,12 +1306,14 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
         hiddenKept++;
         continue;
       }
+      const quality = qualityOf(g.ids.map((id) => byId.get(id)));
       groups.push({
         ...g,
         keptIds,
         files: g.ids.map((id) => {
           const r = byId.get(id);
-          return { id: r.id, name: r.name, width: r.width, height: r.height, size: r.size, takenAt: r.takenAt, blurry: isBlurry(r.blur) };
+          const q = quality.get(id);
+          return { id: r.id, name: r.name, width: r.width, height: r.height, size: r.size, takenAt: r.takenAt, blurry: isBlurry(r.blur), exposure: q.exposure, small: q.small };
         }),
       });
     }
@@ -1066,25 +1347,28 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   });
 
   // 버리기 미리보기: 몇 장이 휴지통으로, 몇 장이 _정리완료원본으로 가는지 (아무것도 옮기지 않아요)
-  ipcMain.handle('gallery:similar-preview', async (e, ids) => {
+  //   whole = 화면에서 "모두 버리기"로 고른 묶음의 번호들 (한 장도 안 남는 묶음, 2026-11-24 사용자 요청. lib/similar-discard.js 가 다시 확인)
+  const similarKey = (ids, whole) => [...(Array.isArray(ids) ? ids : []), '|', ...(Array.isArray(whole) ? whole : [])];
+  ipcMain.handle('gallery:similar-preview', async (e, ids, whole) => {
     const root = editReady({ screenOk: true });
-    const { files, groups } = checkDiscard(db, root, ids);
+    const { files, groups, emptied } = checkDiscard(db, root, ids, whole);
     const info = await discardInfo(files, { driveKindOf: await previewDriveKindOf(root) }); // 미리보기는 읽어 둔 판단을 다시 써요 (위 규칙)
-    rememberPreview('similar', ids, info); // 옮기기 직전에 새 판단과 맞춰 봐요
-    return { ...info, groups, canTrash: typeof trash === 'function' };
+    rememberPreview('similar', similarKey(ids, whole), info); // 옮기기 직전에 새 판단과 맞춰 봐요
+    return { ...info, groups, emptied, canTrash: typeof trash === 'function' };
   });
 
   // 버리기 실행. 끝나면 옮긴 사진을 "사라짐"으로 적고 화면에 목록이 바뀌었다고 알려요
-  ipcMain.handle('gallery:similar-discard', async (e, ids) => {
+  ipcMain.handle('gallery:similar-discard', async (e, ids, whole) => {
     const root = editReady({ screenOk: true });
     if (discarding || filling) throw new Error('이미 옮기는 중이에요');
     if (library && library.isScanning()) throw new Error('백업 폴더를 읽는 중이에요. 끝난 뒤 다시 눌러 주세요');
-    const { files } = checkDiscard(db, root, ids);
+    const { files } = checkDiscard(db, root, ids, whole);
     discarding = true;
     try {
       const noTrash = async () => { throw new Error('휴지통을 쓸 수 없어요'); };
       const fresh = makeDriveKindOf(); // 옮길 때는 늘 새로 확인해요
-      await recheckPreview('similar', ids, files, fresh); // 확인 창과 달라졌으면 옮기지 않아요
+      const key = similarKey(ids, whole); // 확인 창을 열 때와 같은 열쇠
+      await recheckPreview('similar', key, files, fresh); // 확인 창과 달라졌으면 옮기지 않아요
       const r = await discardFiles({ root, files, trash: typeof trash === 'function' ? trash : noTrash, driveKindOf: fresh, logger, ...screenLog(root) });
       // DB에 적다가 실패해도 옮긴 결과는 알려요 (다음에 백업 폴더를 읽으면 "사라짐"으로 맞춰져요)
       if (r.done.length) {
@@ -1100,6 +1384,111 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     } finally {
       discarding = false;
       warmPreviewDrive(root, { forget: true }); // 휴지통 크기가 바뀌었어요 → 다음 미리보기용으로 뒤에서 새로 읽어요
+    }
+  });
+
+  // ---------- 같은 영상 (비슷한 사진 화면의 "같은 영상" 묶음, 2026-11-24 사용자 요청, lib/same-video.js) ----------
+  //   두 번 저장된 같은 영상(IMG_0001.MP4 · IMG_0001_1.MP4)을 찾아 꼬리 붙은 쪽을 휴지통으로 (없으면 _정리완료원본)
+  //   후보(같은 폴더 · 확장자 · 가로 × 세로 · 크기 5% 안)만 화면 데이터 지문을 한 개씩 계산해요 (영상 전체를 읽어서 오래 걸려요)
+  //   가져오기 중이거나 폴더가 바뀌면 멈춰요 (화면을 다시 열면 이어서). 진행은 gallery:same-video-progress 로 알려요
+  //   옮기기 직전에 버릴 영상과 남길 영상의 지문을 다시 계산해서 둘 다 같을 때만 옮겨요 (makeVerify)
+  let videoHashing = false;
+  let videoHashIdle = 0; // 한 개도 못 만들고 멈춘 시각: 1분 동안 다시 시작하지 않아요 (화면이 다시 부르고 또 멈추는 반복 막기)
+  const ffmpegPath = () => {
+    const t = getTools();
+    return t && t.ffmpeg && t.ffmpeg.ok ? t.ffmpeg.path : null;
+  };
+  const hashVideo = (file) => sameVideoHash(ffmpegPath(), file); // 화면 + 소리 + 회전 표시 (lib/tools.js)
+  // 옮기기 · 채우기 · 태그 쓰기 중에는 지문을 만들지 않아요 (FFmpeg 가 파일을 잡고 있으면 휴지통 옮기기가 실패할 수 있어서)
+  const editing = () => discarding || filling || tagWriting;
+  async function startVideoHashing(root) {
+    if (videoHashing || closed || !root || busy() || editing()) return;
+    if (!ffmpegPath() || !isDir(root) || Date.now() - videoHashIdle < 60000) return;
+    const todo = sameVideo.pendingRows(db.videoRows(root));
+    if (!todo.length) return;
+    videoHashing = true;
+    let done = 0;
+    const tell = () => send('gallery:same-video-progress', { done, total: todo.length, hashing: videoHashing });
+    try {
+      tell();
+      for (const r of todo) {
+        // 백업 폴더가 빠졌으면 "실패"로 적지 않고 멈춰요 (다시 꽂으면 다시 계산)
+        if (closed || busy() || editing() || rootNow() !== root || !isDir(root)) break;
+        const hash = await hashVideo(r.path);
+        if (closed) break;
+        if (!hash && !isDir(root)) break;
+        db.setVideoHash(r.path, r.size, r.mtimeMs, hash);
+        done++;
+        if (done % 5 === 0) tell();
+      }
+    } catch (e) {
+      errorLog('같은 영상 지문 만들기', e);
+    } finally {
+      videoHashing = false;
+      videoHashIdle = done === 0 ? Date.now() : 0;
+      if (!closed) {
+        try {
+          tell(); // hashing: false → 화면이 목록을 다시 받아요
+        } catch (e) { /* 끄는 중 */ }
+      }
+    }
+  }
+
+  // 묶음 목록 → { groups: [{ ids, keepId, files: [{ id, name, width, height, size, takenAt }] }], pending: 지문을 아직 안 만든 후보 수, hashing, noFfmpeg }
+  //   파일 경로는 화면에 주지 않아요
+  ipcMain.handle('gallery:same-video-list', () => {
+    const root = editReady({ screenOk: true });
+    startVideoHashing(root).catch((e) => errorLog('같은 영상 지문 만들기', e));
+    const rows = db.videoRows(root);
+    const groups = sameVideo.buildVideoGroups(rows).map((g) => ({
+      ids: g.ids,
+      keepId: g.keepId,
+      files: g.files.map((r) => ({ id: r.id, name: r.name, width: r.width, height: r.height, size: r.size, takenAt: r.takenAt })),
+    }));
+    const pending = sameVideo.pendingRows(rows).length;
+    const t = getTools(); // 아직 찾는 중이면 null → "FFmpeg 없음"을 띄우지 않아요
+    return { groups, pending, hashing: videoHashing, noFfmpeg: !!t && !(t.ffmpeg && t.ffmpeg.ok) && pending > 0 };
+  });
+
+  // 옮기기 미리보기: 몇 개가 휴지통으로, 몇 개가 _정리완료원본으로 가는지 (아무것도 옮기지 않아요)
+  ipcMain.handle('gallery:same-video-preview', async (e, ids) => {
+    const root = editReady({ screenOk: true });
+    const { files, groups } = sameVideo.checkSameVideo(db, root, ids);
+    const info = await discardInfo(files, { driveKindOf: await previewDriveKindOf(root) });
+    rememberPreview('video', ids, info); // 옮기기 직전에 새 판단과 맞춰 봐요
+    return { ...info, groups, canTrash: typeof trash === 'function' };
+  });
+
+  // 옮기기 실행. 끝나면 옮긴 영상을 "사라짐"으로 적고 화면에 목록이 바뀌었다고 알려요
+  ipcMain.handle('gallery:same-video-discard', async (e, ids) => {
+    const root = editReady({ screenOk: true });
+    if (discarding || filling) throw new Error('이미 옮기는 중이에요');
+    if (library && library.isScanning()) throw new Error('백업 폴더를 읽는 중이에요. 끝난 뒤 다시 눌러 주세요');
+    if (!ffmpegPath()) throw new Error('FFmpeg 가 없어서 같은 영상인지 다시 확인할 수 없어요. 아무것도 옮기지 않았어요');
+    const { files } = sameVideo.checkSameVideo(db, root, ids);
+    discarding = true;
+    try {
+      const noTrash = async () => { throw new Error('휴지통을 쓸 수 없어요'); };
+      const fresh = makeDriveKindOf(); // 옮길 때는 늘 새로 확인해요
+      await recheckPreview('video', ids, files, fresh); // 확인 창과 달라졌으면 옮기지 않아요
+      const r = await discardFiles({
+        root, files, trash: typeof trash === 'function' ? trash : noTrash, driveKindOf: fresh, logger,
+        logKind: 'same-video', logTitle: '같은 영상 정리', ...screenLog(root),
+        verify: sameVideo.makeVerify(hashVideo), // 지문을 옮기기 직전에 다시 계산
+      });
+      if (r.done.length) {
+        try {
+          db.setMissing(r.done, 1);
+        } catch (err) {
+          errorLog('같은 영상 사라짐 표시', err);
+        }
+      }
+      countScreenRemoved(root, r);
+      send('gallery:library-changed');
+      return { trashed: r.trashed, moved: r.moved, fail: r.fail, logFail: r.logFail, logName: path.basename(r.logPath || '') };
+    } finally {
+      discarding = false;
+      warmPreviewDrive(root, { forget: true });
     }
   });
 
@@ -1142,6 +1531,141 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
     }
   });
 
+  // ---------- 사진 · 영상 돌리기 (2026-11-23 사용자 요청, 나중에 할 일 23) ----------
+  //   한 장을 골라 화면에서 돌려 본 뒤(rotate-preview) 저장 방식을 골라 누를 때만 파일을 만들어요 (rotate)
+  //   - 'copy'    = 돌린 복사본을 같은 폴더에 새 이름(이름_1.jpg)으로. 원본은 그대로. 직접 넣은 날짜 · 위치 · 태그도 복사본에 붙여요
+  //   - 'replace' = 돌린 파일로 원본 바꾸기. 옛 원본은 휴지통(휴지통이 없는 드라이브면 _정리완료원본)으로. 영구 삭제는 안 해요
+  //   라이브 포토면 짝 영상도 같이 돌려요 (lib/similar-discard.js 의 짝 찾기 그대로)
+  //   늘 임시 파일을 먼저 다 만든 뒤에만 원본을 옮겨요. 중간에 실패하면 원본은 그대로예요 (lib/media-edit.js)
+  //   임시 파일은 같은 폴더의 .pvm-edit 폴더에 둬요 (점으로 시작하는 폴더는 백업 폴더 읽기에서 빠져요, 같은 드라이브라 이름 바꾸기로 옮겨져요)
+  const EDIT_TMP_DIR = '.pvm-edit';
+  // 임시 파일을 제자리로: 그 이름에 파일이 있으면 절대 덮어쓰지 않아요 (#138 검증 ⚠️: Windows 의 이름 바꾸기는 있던 파일을 덮어써요)
+  //   먼저 하드 링크(같은 드라이브, 바로 끝남)로 걸고, 링크를 못 쓰는 드라이브(exFAT 등)면 "있으면 실패" 복사로 둬요. 그 뒤 임시 파일을 지워요
+  const placeFile = (tmp, to) => {
+    try {
+      fs.linkSync(tmp, to);
+    } catch (err) {
+      if (err && err.code === 'EEXIST') throw new Error('그 자리에 파일이 그사이 생겼어요');
+      fs.copyFileSync(tmp, to, fs.constants.COPYFILE_EXCL);
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch (err) { /* 임시 파일만 남아요 (원본 아님) */ }
+  };
+  const rotateTarget = (root, id) => {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('파일 번호가 올바르지 않아요');
+    const { files } = checkSelected(db, root, [id]);
+    const f = files[0];
+    if (!rotateKind(f.path)) throw new Error('이 형식은 아직 돌릴 수 없어요 (JPG · PNG · MOV · MP4 만)');
+    if (f.pair && !rotateKind(f.pair.path)) f.pair = null; // 짝 영상이 못 돌리는 형식이면 사진만
+    return { files, f };
+  };
+  ipcMain.handle('gallery:rotate-preview', async (e, id) => {
+    const root = editReady();
+    const { files, f } = rotateTarget(root, id);
+    const info = await discardInfo(files, { driveKindOf: await previewDriveKindOf(root) });
+    rememberPreview('rotate', [id], info); // 원본 바꾸기 직전에 새 판단과 맞춰 봐요
+    return { name: f.name, pair: !!f.pair, trash: info.trash, move: info.move, warnings: info.warnings, canTrash: typeof trash === 'function' };
+  });
+  ipcMain.handle('gallery:rotate', async (e, id, turn, mode) => {
+    const root = editReady();
+    if (!TURNS.includes(turn)) throw new Error('돌릴 각도가 올바르지 않아요');
+    if (mode !== 'copy' && mode !== 'replace') throw new Error('저장 방식이 올바르지 않아요');
+    if (discarding || filling) throw new Error('이미 옮기는 중이에요');
+    if (library && library.isScanning()) throw new Error('백업 폴더를 읽는 중이에요. 끝난 뒤 다시 눌러 주세요');
+    const et = getEt();
+    if (!et) throw new Error('exiftool 을 찾지 못해서 돌릴 수 없어요');
+    const { files, f } = rotateTarget(root, id);
+    // 원본 바꾸기는 확인 창(rotate-preview)을 본 뒤에만 해요 (#138 검증 ⚠️: 다시 확인을 건너뛰지 않게). 한 번 쓰면 지워져서 다시 물어봐야 해요
+    if (mode === 'replace') {
+      const seen = shownPreview.get('rotate');
+      if (!seen || seen.key !== previewKey([id])) throw new Error('휴지통 확인이 끝나지 않았어요. 잠시 뒤 다시 눌러 주세요');
+    }
+    const targets = [f.path, ...(f.pair ? [f.pair.path] : [])]; // 돌릴 파일 (사진, 라이브 포토 짝 영상)
+    discarding = true;
+    const tmpOf = new Map(); // 원본 경로 → 아직 쓰지 않은 임시 파일
+    const tmpDirs = new Set();
+    let log = null;
+    const note = (line) => { try { if (log) log.write(line); } catch (err) { /* 로그 실패는 계속 */ } };
+    try {
+      log = logger.newLog('gallery-rotate', `# 돌리기 / ${now()} / 시계 방향 ${turn}도 / ${mode === 'copy' ? '복사본 저장' : '원본 바꾸기'}\n# 백업 폴더: ${root}`);
+      // 1) 임시 파일부터 모두 만들어요 (하나라도 실패하면 아무것도 바꾸지 않아요)
+      for (const p of targets) {
+        const dir = path.join(path.dirname(p), EDIT_TMP_DIR);
+        fs.mkdirSync(dir, { recursive: true });
+        tmpDirs.add(dir);
+        const tmp = path.join(dir, `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${path.extname(p)}`);
+        const r = await rotateFile({ et, src: p, turn, out: tmp });
+        tmpOf.set(p, tmp);
+        note(`${now()}\t임시 파일\t${p}\t${r.kind} ${r.before} → ${r.after}`);
+      }
+      const result = { mode, pair: !!f.pair, done: 0, trashed: 0, moved: 0, fail: 0, kept: [], logName: path.basename(log.path || '') };
+      if (mode === 'copy') {
+        // 2) 사진과 짝 영상이 같은 이름을 갖도록 둘 다 비어 있는 번호를 골라요 (이름_1.jpg + 이름_1.mov 라야 라이브 포토로 이어져요)
+        const stemOf = (p) => p.slice(0, p.length - path.extname(p).length);
+        const copyOf = (p, n) => `${stemOf(p)}_${n}${path.extname(p)}`;
+        let n = 1;
+        while (targets.some((p) => fs.existsSync(copyOf(p, n)))) n++;
+        for (const p of targets) {
+          const to = copyOf(p, n);
+          if (fs.existsSync(to)) throw new Error('복사본 이름이 그사이 생겼어요. 다시 눌러 주세요');
+          placeFile(tmpOf.get(p), to);
+          tmpOf.delete(p);
+          result.done++;
+          note(`${now()}\t복사본\t${p}\t${to}`);
+          try {
+            db.copyManual(p, to, root);
+          } catch (err) {
+            note(`${now()}\t직접 넣은 값 복사 실패\t${to}\t${err.message}`);
+          }
+        }
+      } else {
+        // 2) 옛 원본을 휴지통(또는 _정리완료원본)으로 옮기고, 비워진 자리에만 돌린 파일을 둬요
+        const noTrash = async () => { throw new Error('휴지통을 쓸 수 없어요'); };
+        const fresh = makeDriveKindOf(); // 옮길 때는 늘 새로 확인해요
+        await recheckPreview('rotate', [id], files, fresh); // 확인 창과 달라졌으면 옮기지 않아요
+        const r = await discardFiles({ root, files, trash: typeof trash === 'function' ? trash : noTrash, driveKindOf: fresh, logger, logKind: 'gallery-rotate-trash', logTitle: '돌리기 전 원본을 휴지통으로' });
+        result.trashed = r.trashed;
+        result.moved = r.moved;
+        const gone = new Set(r.done);
+        for (const p of targets) {
+          const tmp = tmpOf.get(p);
+          // 휴지통 쪽에서 오류가 났어도 원본이 이미 사라졌으면 옮겨진 걸로 봐요 (#138 검증 ⚠️: 돌린 파일까지 지우면 그 자리가 비어요)
+          if (!gone.has(p) && fs.existsSync(p)) {
+            result.fail++;
+            note(`${now()}\t원본을 못 옮겨 그대로 둠\t${p}`);
+            continue; // 쓰지 않은 임시 파일은 아래 finally 에서 지워요
+          }
+          if (!gone.has(p)) note(`${now()}\t옮기기 결과를 못 받았지만 원본 자리가 비어 있음 → 돌린 파일을 둠\t${p}`);
+          tmpOf.delete(p); // 옛 원본이 이미 휴지통에 있어요 → 이제부터 이 임시 파일은 지우지 않아요 (잃지 않게)
+          try {
+            placeFile(tmp, p); // 그사이 같은 이름 파일이 생겼으면 덮어쓰지 않고 실패해요 → 돌린 파일은 남겨요
+            result.done++;
+            note(`${now()}\t바꿈\t${p}`);
+          } catch (err) {
+            result.kept.push(path.relative(root, tmp));
+            note(`${now()}\t바꾸기 실패(돌린 파일 남김)\t${p}\t${tmp}\t${err.message}`);
+          }
+        }
+      }
+      note(`# 끝 / 완료 ${result.done}, 못 옮김 ${result.fail}, 남긴 돌린 파일 ${result.kept.length}`);
+      return result;
+    } catch (err) {
+      note(`${now()}\t실패\t${err && err.message ? err.message : err}`);
+      throw err;
+    } finally {
+      // 쓰지 않은 임시 파일과 빈 임시 폴더를 치워요 (원본이 아니에요)
+      for (const tmp of tmpOf.values()) {
+        try { fs.rmSync(tmp, { force: true }); } catch (err) { /* 못 지워도 계속 */ }
+      }
+      for (const dir of tmpDirs) {
+        try { fs.rmdirSync(dir); } catch (err) { /* 비어 있지 않으면 그대로 */ }
+      }
+      discarding = false;
+      if (mode === 'replace') warmPreviewDrive(root, { forget: true });
+      // 바뀐 파일만 다시 읽어요 (크기 · 수정 시각으로 알아요). 끝나면 library 가 gallery:library-changed 를 보내요
+      runScan(root, { changed: true }).catch((err) => errorLog('돌린 뒤 다시 읽기', err));
+    }
+  });
+
   // ---------- 날짜없음 채우기 (_날짜없음 → 앨범 정보 날짜의 날짜 폴더) ----------
   //   미리보기(fill-preview) → 실행(fill-run) → 되돌리기(fill-undo). 화면은 경로를 모르고 개수와 이름만 받아요
   //   옮기기만 해요 (삭제 · 복사 없음, lib/fill-nodate.js). 옮긴 뒤 갤러리가 폴더를 다시 읽어서 맞춰요
@@ -1152,7 +1676,8 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
   // 직접 넣은 값 · 태그는 경로에 묶여 있어서 옮기면 잃어요 → 그 사진은 옮기지도 되돌리지도 않아요
   const isProtected = (p) => {
     try {
-      return !!db.getManual(p) || db.getManualTags(p).length > 0;
+      // 태그는 파일에 다 써 둔 사진이면 옮겨도 따라가요 (31 ②). 안 쓴 태그가 있을 때만 지켜요
+      return !!db.getManual(p) || db.tagsPending(p);
     } catch (err) {
       return true; // 못 읽으면 안전한 쪽(옮기지 않음)
     }
@@ -1332,6 +1857,8 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
         headers['X-Pvm-Preview'] = r.fallback ? 'thumb' : 'full';
       }
       if (r.buffer) return new Response(r.buffer, { status: 200, headers });
+      // 영상 원본: 건너뛸 때 화면이 구간(Range)만 달라고 해요 → 그 구간만 206 으로 (lib/byte-range.js)
+      if (u.hostname === 'video') return await fileRangeResponse(r.path, headers, request.headers.get('range'));
       // 한글, #, % 가 든 경로도 안전하게 file:// 주소로 바꿔요
       const netFetch = require('electron').net.fetch;
       const res = await netFetch(pathToFileURL(r.path).toString());
@@ -1459,6 +1986,22 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
       return n;
     },
     tagImported,
+    // 창을 닫을 때 물어볼 것 (main.js): { writing: 쓰는 중, writable: 파일에 쓸 수 있는데 안 쓴 장수 }
+    tagWriteState() {
+      try {
+        const root = libRoot();
+        if (!db || !root || screen) return { writing: tagWriting, writable: 0 };
+        return { writing: tagWriting, writable: tagWriteInfo(root).writable };
+      } catch (e) {
+        return { writing: tagWriting, writable: 0 };
+      }
+    },
+    // 닫기 창에서 "지금 쓰기"를 고르면: 화면에 쓰기 창을 열라고 알려요
+    //   화면이 새로 열리는 중이면 알림을 못 받을 수 있어서, 화면이 처음 정보를 읽을 때(ask: true)도 열어요
+    askTagWrite() {
+      tagAskPending = true;
+      send('gallery:tag-write-ask');
+    },
     // 창이 처음 열리고 도구를 찾았으면: 백업 폴더가 있으면 읽기 시작
     //   창은 도구를 찾기 전에 먼저 떠요. 그래서 화면이 도구 정보(tools)를 다시 읽도록 한 번 알려요
     onWindowReady() {
@@ -1506,9 +2049,12 @@ function setupGallery({ ipcMain, protocol, getWin, getSettings, getTools, getEt,
         if (hasher) hasher.stop().catch(() => {});
         if (embedder) embedder.stop().catch(() => {});
         if (downloadAbort) downloadAbort.abort(); // 받는 중이면 멈춰요 (임시 파일은 다음 받기 때 치워요)
+        if (textAbort) textAbort.abort();
+        textEncoder.release().catch(() => {});
 
 
         if (thumbs) thumbs.stop().catch(() => {});
+        if (thumbMake) thumbMake.close(); // 그림 프로그램도 같이 끔 (끄는 중이라 기다리던 그림은 그림 없이)
       } catch (e) { /* 끄는 중이라 무시 */ }
       try {
         if (db) db.close();

@@ -58,7 +58,7 @@ const Cell = memo(function Cell({ file, day, selected, onClick, onMenu }) {
       {failed ? (
         <span className="no-preview">미리보기 없음</span>
       ) : (
-        <img src={`pvm://thumb/${file.id}`} alt="" loading="lazy" draggable="false" onError={() => setBroken(true)} />
+        <img src={`pvm://thumb/${file.id}?v=${file.mtimeMs || 0}`} alt="" loading="lazy" draggable="false" onError={() => setBroken(true)} />
       )}
       {file.live && <span className="badge live">라이브</span>}
       {duration && <span className="badge">{duration}</span>}
@@ -84,12 +84,13 @@ function DayLabel({ row, onSelectDay, onTrashDay }) {
 }
 
 // view = { key, filter, days, gen }: 지금 화면에 보이는 목록 (key는 필터가 같은지, gen은 몇 번째 갱신인지)
+// jump = { day, seq } | null: seq 가 새로 오르면 그 날짜가 맨 위에 오게 스크롤해요 (몇 년 전 오늘 띠)
 // selection = { ids, anchor, focus } (selection.mjs)
 // onCellClick(file, event, dayFiles): 칸 클릭. dayFiles는 그 날의 파일 목록 (Shift+클릭 범위를 구하는 데 써요)
 // onCellMenu(file, event): 칸 우클릭
 // onSelectDay(day): 날짜 칸의 "이 날 모두 선택"
 // onTrashDay(day): 날짜 칸의 "이 날 N장 휴지통으로" (그날을 모두 고르고 확인 창을 열어요). 없으면 링크를 그리지 않아요
-export default function DayGrid({ view, selection, onCellClick, onCellMenu, onSelectDay, onTrashDay }) {
+export default function DayGrid({ view, jump, selection, onCellClick, onCellMenu, onSelectDay, onTrashDay }) {
   const scrollRef = useRef(null);
   const [width, setWidth] = useState(0);
   const layout = useMemo(() => computeLayout(width), [width]);
@@ -239,6 +240,19 @@ export default function DayGrid({ view, selection, onCellClick, onCellMenu, onSe
     }
     if (Math.abs(el.scrollTop - target) > 1) el.scrollTop = target;
   }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- 날짜로 가기 ----------
+  // 격자를 새로 그릴 때(다른 화면에 다녀옴)는 이미 처리한 번호로 시작해서, 옛 이동을 되풀이하지 않아요
+  const jumpSeen = useRef(jump ? jump.seq : 0);
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !jump || jump.seq === jumpSeen.current || cols < 1) return;
+    jumpSeen.current = jump.seq;
+    const j = rows.findIndex((r) => r.day === jump.day && r.isFirstOfDay);
+    if (j < 0) return;
+    el.scrollTop = offsets[j];
+    anchorRef.current = { key: rowKey(rows[j]), day: jump.day, delta: 0 };
+  }, [jump, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="grid-scroll" ref={scrollRef} onScroll={onScroll} style={{ '--date-col': `${dateCol}px`, '--cell': `${cell}px`, '--cols': cols }}>
