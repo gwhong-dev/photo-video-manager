@@ -1,14 +1,14 @@
 # photo-video-manager 프로젝트 지침 (로컬 Claude Code용)
 
 > **이 파일이 개발 규칙의 유일한 원본이다** (2026-11-12 개발 체계 개편, 결정 기록 [docs/decisions/2026-11-12-dev-workflow-redesign.md](docs/decisions/2026-11-12-dev-workflow-redesign.md)).
-> claude.ai 프로젝트 지침 · claude.ai 메모리 · 전역 `~/.claude/CLAUDE.md` · `docs/` 의 옛 절차 문서 · 옛 대화와 내용이 다르면 **이 파일을 따른다**. 규칙을 바꿀 땐 이 파일을 고치는 PR 로만 바꾼다.
+> claude.ai 프로젝트 지침 · claude.ai 메모리 · `docs/` 의 옛 절차 문서 · 옛 대화와 내용이 다르면 **이 파일을 따른다**. 단, 기록 방식(4-1)은 전역 `~/.claude/CLAUDE.md` 와 같다 (12/02). 규칙을 바꿀 땐 이 파일을 고치는 PR 로만 바꾼다.
 
 ## 1. 프로젝트
 - 설명: 사진·영상을 날짜 폴더로 정리하고, 비슷한 사진 줄이기·태그·지도로 관리하는 Windows PC 프로그램
 - 스택: Electron + Node.js, 갤러리 화면은 React(Vite) + SQLite
 - 저장소: gwhong-dev/photo-video-manager
 - 작업 시작 시 PROGRESS.md 상단 "현재 상태 · 다음 할 일"만 읽고 한두 줄로 알릴 것
-  docs 문서는 필요할 때만, PROGRESS-LOG.md는 요청할 때만
+  docs 문서는 필요할 때만, PROGRESS-LOG.md(12/02 까지의 기록)는 요청할 때만
 
 필요할 때 볼 문서
 - docs/개발개요-v3.md : 전체 방향, 기능 목록, 결정 사항
@@ -47,7 +47,7 @@ scripts\build-exe.bat   # exe(폴더형) 만들기 → release\win-unpacked
 ## 3. 작업 구조 (사용자는 중계하지 않음)
 - **코드에 닿는 대화는 처음부터 끝까지 Code 탭에서만** (2026-11-12): 초안(Plan 모드로 실제 코드를 보며 계획) → 구현 → 실행 확인 → PR → 머지
   - claude.ai 채팅이 만든 프롬프트 · 기획서를 받아 그대로 구현하지 않는다. 사용자가 채팅에서 떠올린 아이디어를 말하면 Code 가 코드를 보고 계획을 다시 세운다
-- **claude.ai 채팅의 역할** = 노션 정리 · 포트폴리오 · 자기소개서만. 채팅은 저장소 파일(4-1 작업 기록 · `docs/decisions/` · `docs/images/`)을 GitHub 연동으로 읽어 쓴다 → 그래서 Code 의 작업 기록은 **반드시 저장소 파일로** 남긴다
+- **claude.ai 채팅의 역할** = 포트폴리오 · 자기소개서만. 노션 정리는 사용자가 노션 AI 로 한다 (4-1, 12/02)
 - Claude: 계획 · 코드 · 로컬 점검 · 앱 확인 · 브랜치 push · PR → CI 통과(+ M · L 은 검증 댓글 판정) 뒤 **Claude 가 직접 머지** (L 등급만 사용자 "머지" 승인 뒤)
 - 검증 에이전트(서브 에이전트): M · L 등급 PR 에서만 호출, 작업 내용을 처음 보는 상태로 독립 검토
   - M: **바뀐 줄만** 본다 (`git diff origin/main...HEAD`, 근거가 diff 밖이면 그 함수 범위만 더 읽음). `model: sonnet`
@@ -96,19 +96,13 @@ scripts\build-exe.bat   # exe(폴더형) 만들기 → release\win-unpacked
 - 머지된 브랜치 삭제는 맨 나중에. 중간에 권하지 말 것
 - "git pull 후 더블클릭"용 USB 반영 스크립트는 새로 만들지 않음 (기존 `scripts/` 는 그대로 둠)
 
-## 4-1. 작업 기록 (항상 저장소 파일로 — 2026-11-12 사용자 결정)
-Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서로 정리할 수 있도록 **반드시 저장소 파일에 남기고 push** 한다. PR 본문 · 대화에만 두지 않는다 (채팅은 PR · 대화를 못 읽고 저장소 파일만 읽음).
-
-| 무엇을 | 어디에 | 언제 |
-|---|---|---|
-| 작업 1건 = 1줄: 날짜 · PR · 등급 · **문제(왜)** · **해결(무엇을)** · **결과 · 검증** · 노션 후보(✔/—) | `PROGRESS-LOG.md` "🧾 작업 기록" 표 맨 아래 | 기능 PR 안에서, 머지 전 (PR 을 만든 뒤 PR 칸을 `#N` 으로 고쳐 같은 PR 에 push) |
-| 방식을 고른 결정 · 이유 · 버린 안 | `docs/decisions/YYYY-MM-DD-주제.md` | 결정한 PR 안에서 |
-| 포트폴리오 · 노션용 화면 캡처 (고른 것만) | `docs/images/YYYY-MM-DD-주제.png` | 해당 PR 안에서 |
-| 사용자 확인 결과 (소리 듣기 · USB 빼기 등) | 작업 기록 표에 한 줄 (주체 = 사용자) | 다음 PR 안에서 |
-
-- 칸은 짧게(칸당 1~2문장). 세부 숫자 · 파일 이름은 PR 번호로 대신하되, **검증 판정 · 주요 지적은 결과 칸 안에 직접** 적는다 ("PR 참고" 금지 — 채팅은 PR 을 읽지 않음)
+## 4-1. 작업 기록 (12/02 변경 — 전역 `~/.claude/CLAUDE.md` 기록 방식)
+- 할 일 = 노션 '해야할일'. 사용자가 채팅에 붙여넣은 것만 처리한다. Claude 는 노션을 MCP 로 읽거나 쓰지 않는다.
+- 완료 · 의도 = PR 본문: 한 일 · 결정 과정(홍경우 요청 원문 → Claude 제안 → 홍경우가 바꾼 점과 이유 → 최종) · 남은 것. 검증 판정 · 주요 지적도 PR 본문에.
+- 세션 끝에 '노션 개발 기록에 붙여넣을 텍스트' 블록 하나를 준다 (`[MM/DD · 기능 · PR #번호]` + PR 한 줄씩 + PR 없이 정한 결정 + 최종). 결정이 날 때마다 따로 주지 않는다. 자동 요약 직전 · 15만 토큰 전에는 먼저.
+- PROGRESS-LOG.md · docs/decisions 에 줄 · 파일을 추가하지 않는다 (PR 본문과 중복). 예전 기록은 그대로 둔다.
+- 포트폴리오 · 노션용 화면 캡처(고른 것만)는 그대로 `docs/images/YYYY-MM-DD-주제.png` 에 해당 PR 안에서.
 - 캡처 규칙: 저장소가 **공개**라 개인 사진 · 얼굴 · 위치(지도 핀 · 주소) · 이메일 · 이름 · 실제 폴더 경로는 가리거나 찍지 않음. 샘플 사진 화면을 쓴다. 장당 300KB 이하, 작업 중 확인용 캡처는 PR 댓글에만
-- 노션 후보 ✔ = "문제 → 해결" 거리가 되는 작업 (버그 원인 · 안전 · 검증이 실제로 잡은 것)
 
 ## 5. 안전 규칙
 프로그램
@@ -138,14 +132,14 @@ Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서�
 
 ## 7. 세션 · 토큰
 - **토큰 규칙** (2026-11-23, 근거 `docs/decisions/2026-11-23-token-diet.md`: 비용의 73% 가 "말할 때마다 대화 전체를 다시 읽는 값", 68% 가 대화 20만 토큰을 넘긴 상태에서 나옴)
-  - 대화 길이 상한 20만 토큰: `.claude/settings.json` 의 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 로 자동 요약. 결정 · 다음 할 일은 요약되기 전에 PROGRESS.md · `docs/decisions/` 에 적어 둔다
+  - 대화 길이 상한 20만 토큰: `.claude/settings.json` 의 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 로 자동 요약. 다음 할 일은 요약되기 전에 PROGRESS.md 에, 결정은 노션 붙여넣기 텍스트로 먼저 준다
   - 주제가 크게 바뀌면 새 세션 (실사용 로그 분석 · 새 기능 설계). 이어지는 기능 구현 · 수정은 같은 메인에서 차례로 (아래 "한 줄기"). 한 세션을 며칠씩 이어 쓰지 않는다
   - 큰 파일(500줄 넘는 `lib/cleaner.js` · `lib/planner.js` · `main.js` · `gallery-main.js` · `index.html` · `scripts/check.js` 등)은 통째로 읽지 않는다: `grep -n` 으로 줄을 찾고 그 범위만. diff 는 `--stat` 을 먼저 보고 필요한 파일만
   - 한 세션에서 같은 파일 같은 범위를 다시 읽지 않는다 (고친 뒤 확인용 다시 읽기 금지, Edit 가 실패하지 않았으면 반영된 것). 예외: 자동 요약 뒤, main 병합 · 다른 세션 변경으로 파일이 바뀐 뒤
   - 새 세션 모델은 `start_session` 의 `model` 에 직접 적는다 (비우면 메인 모델을 따라감). 메인 · 새 주제 세션은 Opus
   - 이 프로젝트에서 쓰지 않는 플러그인(superpowers · context7)은 꺼 둔다. 계정 연결 도구(Canva · Figma · Notion · Google Drive)는 사용자가 앱에서 꺼 두고, 디자인 · 노션 작업 때만 켠다
 - 노션 · 포트폴리오 작업은 코딩 세션과 분리 (claude.ai 채팅에서)
-- PROGRESS.md 상단 "현재 상태 · 다음 할 일"은 20줄 안팎 유지, 그 아래는 사용자 확인 · 나중에 할 일만. 완료 기록은 PROGRESS-LOG.md 로
+- PROGRESS.md 상단 "현재 상태 · 다음 할 일"은 20줄 안팎 유지, 그 아래는 다음 세션에 넘길 메모만. 할 일은 노션, 완료 기록은 PR 본문
 - 위험 작업(L 등급) 검증은 줄이지 않음 — 절약 대상은 S · M
 - 사용자 보고는 단계가 끝났을 때만: PR 생성 · 머지 결과 · 막혔을 때. CI 진행 중 같은 알림마다 답하지 않음
 - **세션 구조 = 한 줄기** (2026-11-24 사용자 결정, 근거 `docs/decisions/2026-11-24-one-line-sessions.md`: 갈래가 많아 헷갈리고, 사용량이 적을 때 병렬은 시작 비용만 늘고 반쯤 된 작업을 여러 개 남김)
@@ -168,7 +162,7 @@ Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서�
     - 끝난 분기는 메인이 확인하고 보관한다 (빠뜨리지 않음). 실패 · 막힘이면 보관하지 않고 사용자에게 알림
   - 분기 지시서는 `.claude/skills/branch-session-brief` 의 틀로 만든다 (PR 먼저 · 기다리는 일은 턴을 끝내지 않기 · 보고 첫 줄 형식). 같은 PC 에서 `npm run check` 를 도는 분기는 2개 이하
   - 메인은 시작한 분기가 20~30분 안에 노트도 PR 도 없으면 `list_sessions` 로 확인해 깨운다 (이건 CI 폴링이 아니라 세션 상태 확인). 노트가 "기다리는 중" 뿐이면 끝난 게 아니다 (2026-11-13 원인 `docs/decisions/2026-11-13-parallel-wait-cause.md`)
-  - PROGRESS.md · PROGRESS-LOG.md 충돌은 main 을 병합해 양쪽 줄을 모두 남김
+  - PROGRESS.md 충돌은 main 을 병합해 양쪽 줄을 모두 남김
 - 메인 교체(대화가 15만 토큰을 넘으면(`get_usage`) 하던 PR 이 끝난 시점에. PR 하나 끝날 때마다 넘기지는 않음) = **Claude 가 로컬 `start_session` 으로 새 메인을 바로 시작**
   - 넘기기 전: 커밋 · push. PROGRESS.md 는 마지막 PR 에 들어갔는지 확인만 (기록만 하는 PR 금지). 미완료는 "나중에 할 일"
   - 넘길 때 이전 메인 밑에 돌고 있는 분기 세션이 있으면 그 분기도 `detach_session` 으로 꺼내고 인수인계 3번에 적는다 (안 꺼내면 분기의 알림이 이전 메인으로 가고, 이전 메인을 보관할 때 확인 없이 같이 보관될 수 있음)
@@ -180,12 +174,8 @@ Code 에서 한 일은 claude.ai 채팅이 노션 · 포트폴리오 · 문서�
     1.목표 2.완료 3.진행 중 4.결정 사항 5.변경 파일 6.다음 할 일(하나)
     마지막 줄: "PROGRESS.md 상단만 읽고 6번부터 이어서 진행해줘"
 
-## 통합문서 트리 등록
-- 통합문서: https://claude.ai/artifact/SJuyeJswRQbMnP364V9gzK
-- 아티팩트(Docs · Design · HTML)를 만들면 작업 끝에 photo-artifact-tree 스킬을 쓴다.
-- Claude Docs 를 열 수 없으면 PROGRESS-LOG.md 비고에
-  "트리 등록 필요: 제목 · 링크 · 탭"을 남기고 사용자에게 알린다.
-- 스킬 원본은 .claude/skills/photo-artifact-tree/SKILL.md. 고치면 계정 스킬도 맞춘다.
+## 통합문서 (12/02 갱신 중단)
+- 통합문서 https://claude.ai/artifact/SJuyeJswRQbMnP364V9gzK 는 12/02 까지의 자료로만 둔다. photo-artifact-tree 스킬은 쓰지 않는다.
 
 ## 화면 디자인
 - Figma: https://www.figma.com/design/QM0MduYMErt4ZpcamBQ19s (v0.2)
